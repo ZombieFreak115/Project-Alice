@@ -3052,10 +3052,8 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 		state.world.province_for_each_factory_location(province, [&](dcon::factory_location_id factory_location) {
 			auto factory = state.world.factory_location_get_factory(factory_location);
 			auto building_type = state.world.factory_get_building_type(factory);
-			auto output_type = state.world.factory_type_get_output(building_type);
-			auto priority = state.world.nation_get_production_directive(nation, production_directives::to_key(state, output_type));
-			auto priority_local = state.world.state_instance_get_production_directive(area, production_directives::to_key(state, output_type));
-			if(priority || priority_local) {
+			bool subsidized = is_subsidized(state, factory, nation, area);
+			if(subsidized) {
 				auto base_output = state.world.factory_type_get_output_amount(building_type);
 				auto factory_output = state.world.factory_get_output(factory);
 				auto effective_output = factory_output / base_output;
@@ -3070,15 +3068,14 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 	});
 
 	province::for_each_nation_owned_province_parallel_over_nation(state, [&](dcon::nation_id nation, dcon::province_id province) {
-		state.world.for_each_commodity([&](auto cid) {
+		state.world.for_each_commodity([&](dcon::commodity_id cid) {
 			auto base_output = state.world.commodity_get_rgo_amount(cid);
 			if(base_output == 0.f) return;
 
 			auto area = state.world.province_get_state_membership(province);
-			auto priority = state.world.nation_get_production_directive(nation, production_directives::to_key(state, cid));
-			auto priority_local = state.world.state_instance_get_production_directive(area, production_directives::to_key(state, cid));
+			bool subsidized = is_subsidized(state, cid, nation, area.id);
 
-			if(priority || priority_local) {
+			if(subsidized) {
 				auto rgo_output = state.world.province_get_rgo_output(province, cid);
 				auto effective_output = rgo_output / base_output;
 				auto tokens = state.world.nation_get_subsidy_token_total(nation);
@@ -3096,9 +3093,8 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			auto base_output = state.world.commodity_get_artisan_output_amount(cid);
 			if(base_output == 0.f) return;
 			auto area = state.world.province_get_state_membership(province);
-			auto priority = state.world.nation_get_production_directive(nation, production_directives::to_key(state, cid));
-			auto priority_local = state.world.state_instance_get_production_directive(area, production_directives::to_key(state, cid));
-			if(priority || priority_local) {
+			bool subsidized = is_subsidized(state, cid, nation, area.id);
+			if(subsidized) {
 				auto output = state.world.province_get_artisan_actual_production(province, cid);
 				auto effective_output = output / base_output;
 				auto tokens = state.world.nation_get_subsidy_token_total(nation);

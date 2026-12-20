@@ -29,6 +29,15 @@ uint32_t size(sys::state const& state);
 
 namespace economy {
 
+bool is_subsidized(const sys::state& state, dcon::factory_id factory, dcon::nation_id owner, dcon::state_instance_id state_inst);
+
+template<typename nation_type, typename state_type>
+adaptive_ve::convert_to_bool<nation_type> is_subsidized(const sys::state& state, dcon::commodity_id commodity, nation_type owners, state_type state_inst) {
+	auto priority = state.world.nation_get_production_directive(owners, production_directives::to_key(state, commodity));
+	auto priority_local = state.world.state_instance_get_production_directive(state_inst, production_directives::to_key(state, commodity));
+	return priority || priority_local;
+}
+
 template<typename VALUE>
 VALUE gradient_employment_i(
 	VALUE expected_profit_per_perfect_worker,
