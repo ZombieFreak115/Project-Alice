@@ -1990,6 +1990,42 @@ object {
 		type{ vector_pool{200}{nation_id} }
 		tag{ save }
 	}
+	property {
+        name{ float_buffer_1 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_2 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_3 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_4 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_5 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_6 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag{ mp_checksum_excluded }
+    }
 }
 
 relationship{

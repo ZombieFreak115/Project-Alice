@@ -1592,12 +1592,17 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 	float high_education_wage =
 		state.world.province_get_labor_price(pid, labor::high_education)
 		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_education); // clerks, clergy and bureaucrats
-	float guild_education_wage =
-		state.world.province_get_labor_price(pid, labor::guild_education)
-		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::guild_education); // artisans
 	float high_education_and_accepted_wage =
 		state.world.province_get_labor_price(pid, labor::high_education_and_accepted)
 		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_education_and_accepted); // clerks, clergy and bureaucrats of accepted culture
+
+	float basic_military_education_wage =
+		state.world.province_get_labor_price(pid, labor::basic_military_education)
+		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::basic_military_education); // soldiers
+
+	float high_military_education_wage =
+		state.world.province_get_labor_price(pid, labor::high_military_education)
+		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_military_education); // officers
 
 	if(state.world.pop_type_get_is_paid_rgo_worker(ptid)) {
 		return { {labor::no_education, 1.f, size * no_education_wage } };
@@ -1620,7 +1625,8 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 				{labor::high_education, high_education, high_education * size * high_education_wage },
 				{labor::high_education_and_accepted, high_education_accepted, high_education_accepted * size * high_education_and_accepted_wage }
 			};
-		} else {
+		}
+		else {
 			auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_no_education);
 			auto basic_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_basic_education);
 			auto high_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_high_education);
@@ -1630,6 +1636,24 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 				{labor::high_education, high_education, high_education * size * high_education_wage },
 			};
 		}
+	}
+	else if (state.culture_definitions.soldiers == ptid) {
+		auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::soldier_no_education);
+		auto basic_military_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::soldier_basic_military_education);
+		return {
+			{labor::no_education, no_education, no_education * size * no_education_wage },
+			{labor::basic_military_education, basic_military_education, basic_military_education * size * basic_military_education_wage }
+		};
+	}
+	else if (state.culture_definitions.officers == ptid) {
+		auto basic_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_basic_education);
+		auto basic_military_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_basic_military_education);
+		auto high_military_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_high_military_education);
+		return {
+			{labor::basic_education, basic_education, basic_education * size * basic_education_wage },
+			{labor::basic_military_education, basic_military_education, basic_military_education * size * basic_military_education_wage },
+			{labor::high_military_education, high_military_education, high_military_education * size * high_military_education_wage }
+		};
 	}
 	return {};
 }
@@ -1668,7 +1692,6 @@ float estimate_slave_income(sys::state const& state, dcon::province_id pid, dcon
 		}
 	}
 
-	float aristocrats_share = state.world.province_get_landowners_share(pid);
 	float num_aristocrat = state.world.province_get_demographics(
 		pid,
 		demographics::to_key(state, state.culture_definitions.aristocrat)
@@ -1698,11 +1721,23 @@ float market_cut(sys::state const& state, dcon::market_id market, float no_educa
 }
 
 void update_income_wages(sys::state& state){
+	auto get_rgo_workers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_1(province);  };
+	auto set_rgo_workers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_1(province, val);  };
 
-	static auto buffer_rgo_workers_wage = state.world.province_make_vectorizable_float_buffer();
-	static auto buffer_primary_workers_wage = state.world.province_make_vectorizable_float_buffer();
-	static auto buffer_high_not_accepted_workers_wage = state.world.province_make_vectorizable_float_buffer();
-	static auto buffer_high_accepted_workers_wage = state.world.province_make_vectorizable_float_buffer();
+	auto get_primary_workers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_2(province);  };
+	auto set_primary_workers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_2(province, val);  };
+
+	auto get_high_not_accepted_workers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_3(province);  };
+	auto set_high_not_accepted_workers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_3(province, val);  };
+
+	auto get_high_accepted_workers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_4(province);  };
+	auto set_high_accepted_workers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_4(province, val);  };
+
+	auto get_soldiers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_5(province);  };
+	auto set_soldiers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_5(province, val);  };
+
+	auto get_officers_wage_buffer = [&](auto province) { return state.world.province_get_float_buffer_6(province);  };
+	auto set_officers_wage_buffer = [&](auto province, auto val) { state.world.province_set_float_buffer_6(province, val);  };
 
 	province::ve_parallel_for_each_land_province(state, [&](auto pid) {
 		auto no_education_wage =
@@ -1721,11 +1756,18 @@ void update_income_wages(sys::state& state){
 			state.world.province_get_labor_price(pid, labor::high_education_and_accepted)
 			* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_education_and_accepted); // clerks, clergy and bureaucrats of accepted culture
 
+		auto basic_military_education_wage =
+			state.world.province_get_labor_price(pid, labor::basic_military_education)
+			* state.world.province_get_labor_actual_probability_to_sell(pid, labor::basic_military_education); // soldiers
+
+		auto high_military_education_wage =
+			state.world.province_get_labor_price(pid, labor::high_military_education)
+			* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_military_education); // officers
+
 		auto rgo_workers_wage =
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::rgo_worker_no_education)
 			* no_education_wage;
-
-		buffer_rgo_workers_wage.set(pid, rgo_workers_wage);
+		set_rgo_workers_wage_buffer(pid, rgo_workers_wage);
 
 		auto primary_workers_wage =
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_no_education)
@@ -1734,7 +1776,7 @@ void update_income_wages(sys::state& state){
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_basic_education)
 			* basic_education_wage;
 
-		buffer_primary_workers_wage.set(pid, primary_workers_wage);
+		set_primary_workers_wage_buffer(pid, primary_workers_wage);
 
 		auto high_not_accepted_workers_wage =
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_no_education)
@@ -1746,7 +1788,7 @@ void update_income_wages(sys::state& state){
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_high_education)
 			* high_education_wage;
 
-		buffer_high_not_accepted_workers_wage.set(pid, high_not_accepted_workers_wage);
+		set_high_not_accepted_workers_wage_buffer(pid, high_not_accepted_workers_wage);
 
 		auto high_accepted_workers_wage =
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_no_education)
@@ -1761,12 +1803,33 @@ void update_income_wages(sys::state& state){
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_high_education_accepted)
 			* high_education_and_accepted_wage;
 
-		buffer_high_accepted_workers_wage.set(pid, high_accepted_workers_wage);
+		set_high_accepted_workers_wage_buffer(pid, high_accepted_workers_wage);
+
+
+		auto soldiers_wage =
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::soldier_no_education)
+			* no_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::soldier_basic_military_education)
+			* basic_military_education_wage;
+
+		set_soldiers_wage_buffer(pid, soldiers_wage);
+
+		auto officers_wage =
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_basic_military_education)
+			* basic_military_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_basic_education)
+			* basic_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::officer_high_military_education)
+			* high_military_education_wage;
+
+		set_officers_wage_buffer(pid, officers_wage);
 
 		// RGOS and slaves cashback
 		auto profit_from_slaves = ve::apply([&](dcon::province_id province, float earning_per_slave) {
 			auto slaves_profit = 0.f;
-			float payment_per_aristocrat = 0.f;
 			for(auto pl : state.world.province_get_pop_location(province)) {
 				if(pl.get_pop().get_poptype() == state.culture_definitions.slaves) {
 					slaves_profit += pl.get_pop().get_size() * earning_per_slave;
@@ -1790,20 +1853,29 @@ void update_income_wages(sys::state& state){
 			(pop_type == state.culture_definitions.secondary_factory_worker)
 			|| (pop_type == state.culture_definitions.bureaucrat)
 			|| (pop_type == state.culture_definitions.clergy);
-
+		auto is_soldier = (pop_type == state.culture_definitions.soldiers);
+		auto is_officer = (pop_type == state.culture_definitions.officers);
 		auto wage_per_person = ve::select(
 			state.world.pop_type_get_is_paid_rgo_worker(pop_type),
-			buffer_rgo_workers_wage.get(province),
+			get_rgo_workers_wage_buffer(province),
 			ve::select(
 				pop_type == state.culture_definitions.primary_factory_worker,
-				buffer_primary_workers_wage.get(province),
+				get_primary_workers_wage_buffer(province),
 				ve::select(
 					accepted && high_education,
-					buffer_high_accepted_workers_wage.get(province),
+					get_high_accepted_workers_wage_buffer(province),
 					ve::select(
 						high_education,
-						buffer_high_not_accepted_workers_wage.get(province),
-						ve::fp_vector{0.f}
+						get_high_not_accepted_workers_wage_buffer(province),
+						ve::select(
+							is_soldier,
+							get_soldiers_wage_buffer(province),
+							ve::select(
+								is_officer,
+								get_officers_wage_buffer(province),
+								ve::fp_vector{0.0f}
+							)
+						)
 					)
 				)
 			)

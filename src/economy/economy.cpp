@@ -1725,6 +1725,8 @@ void update_pops_employment(sys::state& state) {
 		auto high_education = state.world.province_get_labor_actual_probability_to_sell(pids, labor::high_education); // clerks, clergy and bureaucrats
 		auto guild_education = state.world.province_get_labor_actual_probability_to_sell(pids, labor::guild_education); // artisans
 		auto high_education_and_accepted = state.world.province_get_labor_actual_probability_to_sell(pids, labor::high_education_and_accepted); // clerks, clergy and bureaucrats of accepted culture
+		auto basic_military_education = state.world.province_get_labor_actual_probability_to_sell(pids, labor::basic_military_education); // soldiers
+		auto high_military_education = state.world.province_get_labor_actual_probability_to_sell(pids, labor::high_military_education); // officers
 
 		auto rgo_workers_employment =
 			state.world.province_get_pop_labor_distribution(pids, pop_labor::rgo_worker_no_education)
@@ -1760,15 +1762,30 @@ void update_pops_employment(sys::state& state) {
 			state.world.province_get_pop_labor_distribution(pids, pop_labor::high_education_accepted_high_education_accepted)
 			* high_education_and_accepted;
 
+		auto soldiers_military_employment =
+			state.world.province_get_pop_labor_distribution(pids, pop_labor::soldier_no_education)
+			* no_education
+			+
+			state.world.province_get_pop_labor_distribution(pids, pop_labor::soldier_basic_military_education)
+			* basic_military_education;
 
-		ve::apply([&](dcon::province_id p, dcon::nation_id n, float rgo, float primary, float high, float high_accepted) {
+		auto officers_military_employment =
+			state.world.province_get_pop_labor_distribution(pids, pop_labor::officer_basic_military_education)
+			* basic_military_education
+			+
+			state.world.province_get_pop_labor_distribution(pids, pop_labor::officer_basic_education)
+			* basic_education
+			+
+			state.world.province_get_pop_labor_distribution(pids, pop_labor::officer_high_military_education)
+			* high_military_education;
+
+		ve::apply([&](dcon::province_id p, dcon::nation_id n, float rgo, float primary, float high, float high_accepted, float soldiers, float officers) {
 			auto subsistence_employment = 0.f;
 			for(auto pop_location : state.world.province_get_pop_location(p)) {
 				auto pop = pop_location.get_pop();
 
 				auto accepted = state.world.nation_get_accepted_cultures(n, pop.get_culture())
 					|| state.world.nation_get_primary_culture(n) == pop.get_culture();
-
 				if(pop.get_poptype() == state.culture_definitions.slaves) {
 					pop_demographics::set_raw_employment(state, pop, rgo);
 					subsistence_employment += pop.get_size() * (1.f - rgo);
@@ -1803,6 +1820,14 @@ void update_pops_employment(sys::state& state) {
 						subsistence_employment += pop.get_size() * (1.f - high);
 					}
 				}
+				else if (pop.get_poptype() == state.culture_definitions.soldiers) {
+					pop_demographics::set_raw_employment(state, pop, soldiers);
+						subsistence_employment += pop.get_size() * (1.f - soldiers);
+				}
+				else if (pop.get_poptype() == state.culture_definitions.officers) {
+					pop_demographics::set_raw_employment(state, pop, officers);
+						subsistence_employment += pop.get_size() * (1.f - officers);
+				}
 			}
 			state.world.province_set_subsistence_employment(
 				p,
@@ -1814,7 +1839,7 @@ void update_pops_employment(sys::state& state) {
 					)
 				)
 			);
-		}, pids, nation, rgo_workers_employment, primary_workers_employment, high_not_accepted_workers_employment, high_accepted_workers_employment);
+		}, pids, nation, rgo_workers_employment, primary_workers_employment, high_not_accepted_workers_employment, high_accepted_workers_employment, soldiers_military_employment, officers_military_employment);
 	});
 }
 
@@ -5197,12 +5222,16 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			auto basic_education = state.world.province_get_labor_price(ids, labor::basic_education);
 			auto high_education = state.world.province_get_labor_price(ids, labor::high_education);
 			auto high_education_and_accepted = state.world.province_get_labor_price(ids, labor::high_education_and_accepted);
+			auto basic_military_education = state.world.province_get_labor_price(ids, labor::basic_military_education);
+			auto high_military_education = state.world.province_get_labor_price(ids, labor::high_military_education);
 
 			target_wage = target_wage * target_wage;
 			no_education = no_education * no_education;
 			basic_education = basic_education * basic_education;
 			high_education = high_education * high_education;
 			high_education_and_accepted = high_education_and_accepted * high_education_and_accepted;
+			basic_military_education = basic_military_education * basic_military_education;
+			high_military_education = high_military_education * high_military_education;
 
 			state.world.province_set_pop_labor_distribution(
 				ids,
@@ -5216,6 +5245,12 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				pop_labor::primary_no_education,
 				no_education / (no_education + basic_education + target_wage) * 0.1f
 				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::primary_no_education) * 0.9f
+			);
+			state.world.province_set_pop_labor_distribution(
+				ids,
+				pop_labor::soldier_no_education,
+				no_education / (no_education + basic_military_education + target_wage) * 0.1f
+				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::soldier_no_education) * 0.9f
 			);
 
 			state.world.province_set_pop_labor_distribution(
@@ -5237,6 +5272,12 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				pop_labor::primary_basic_education,
 				basic_education / (no_education + basic_education + target_wage) * 0.1f
 				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::primary_basic_education) * 0.9f
+			);
+			state.world.province_set_pop_labor_distribution(
+				ids,
+				pop_labor::officer_basic_education,
+				basic_education / (basic_education + basic_military_education + high_military_education + target_wage) * 0.1f
+				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_basic_education) * 0.9f
 			);
 
 			state.world.province_set_pop_labor_distribution(
@@ -5274,6 +5315,26 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_accepted_high_education_accepted) * 0.9f
 			);
 
+			state.world.province_set_pop_labor_distribution(
+				ids,
+				pop_labor::soldier_basic_military_education,
+				basic_military_education / (no_education + basic_military_education + target_wage) * 0.1f
+				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::soldier_basic_military_education) * 0.9f
+			);
+			state.world.province_set_pop_labor_distribution(
+				ids,
+				pop_labor::officer_basic_military_education,
+				basic_military_education / (basic_education + basic_military_education + high_military_education + target_wage) * 0.1f
+				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_basic_military_education) * 0.9f
+			);
+
+			state.world.province_set_pop_labor_distribution(
+				ids,
+				pop_labor::officer_high_military_education,
+				high_military_education / (basic_education + basic_military_education + high_military_education  + target_wage) * 0.1f
+				+ state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_high_military_education) * 0.9f
+			);
+
 			auto n = state.world.province_get_nation_from_province_ownership(ids);
 
 			auto total_rgo_workers = ve::fp_vector{ 0.f };
@@ -5286,9 +5347,11 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				}
 			});
 
+			auto total_soldiers = state.world.province_get_demographics(ids, demographics::to_key(state, state.culture_definitions.soldiers));
+			auto total_officers = state.world.province_get_demographics(ids, demographics::to_key(state, state.culture_definitions.officers));
+
 			auto total_primary = state.world.province_get_demographics(ids, demographics::to_key(state, state.culture_definitions.primary_factory_worker));
 			auto total_guild_education = state.world.province_get_demographics(ids, demographics::to_key(state, state.culture_definitions.artisans));
-
 
 			auto total_high_education = ve::apply([&](auto p, auto n) {
 				auto total = 0.f;
@@ -5333,6 +5396,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			state.world.province_set_labor_supply(
 				ids, labor::no_education,
 				total_rgo_workers * state.world.province_get_pop_labor_distribution(ids, pop_labor::rgo_worker_no_education)
+				+ total_soldiers * state.world.province_get_pop_labor_distribution(ids, pop_labor::soldier_no_education)
 				+ total_primary * state.world.province_get_pop_labor_distribution(ids, pop_labor::primary_no_education)
 				+ total_high_education * state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_not_accepted_no_education)
 				+ total_high_education_and_accepted * state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_accepted_no_education)
@@ -5340,6 +5404,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			state.world.province_set_labor_supply(
 				ids, labor::basic_education,
 				total_primary * state.world.province_get_pop_labor_distribution(ids, pop_labor::primary_basic_education)
+				+ total_officers * state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_basic_education)
 				+ total_high_education * state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_not_accepted_basic_education)
 				+ total_high_education_and_accepted * state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_accepted_basic_education)
 			);
@@ -5355,6 +5420,15 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			state.world.province_set_labor_supply(
 				ids, labor::high_education_and_accepted,
 				total_high_education_and_accepted * state.world.province_get_pop_labor_distribution(ids, pop_labor::high_education_accepted_high_education_accepted)
+			);
+			state.world.province_set_labor_supply(
+				ids, labor::basic_military_education,
+				total_soldiers * state.world.province_get_pop_labor_distribution(ids, pop_labor::soldier_basic_military_education)
+				+ total_officers * state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_basic_military_education)
+			);
+			state.world.province_set_labor_supply(
+				ids, labor::high_military_education,
+				total_officers * state.world.province_get_pop_labor_distribution(ids, pop_labor::officer_high_military_education)
 			);
 		});
 	}
