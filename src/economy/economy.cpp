@@ -614,6 +614,123 @@ void update_government_stockpile_market_demand_weights(sys::state& state) {
 
 }
 
+template<int32_t labor_type, typename buffer_getter, typename buffer_setter>
+void update_government_military_hiring_weights(sys::state& state, buffer_getter&& weight_buf_get, buffer_setter&& weight_buf_set) {
+	// Since nations can only currently hire no education, basic military education and high military education pops directly we map it to the fields like so
+	// If a nation can eventually hire all different types of labor directly, then these dcon fields should be turned into an full array indexed by labor...
+	auto hire_weight_get = [&](auto provinces) {
+		if constexpr(labor_type == labor::no_education) {
+			return state.world.province_get_no_education_nation_hire_weight(provinces);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			return state.world.province_get_basic_military_education_nation_hire_weight(provinces);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			return state.world.province_get_high_military_education_nation_hire_weight(provinces);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+	auto hire_weight_set = [&](auto provinces, auto val) {
+		if constexpr(labor_type == labor::no_education) {
+			state.world.province_set_no_education_nation_hire_weight(provinces, val);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			state.world.province_set_basic_military_education_nation_hire_weight(provinces, val);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			state.world.province_set_high_military_education_nation_hire_weight(provinces, val);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+
+
+	auto avg_labor_price_get = [&](auto nations) {
+		if constexpr(labor_type == labor::no_education) {
+			return state.world.nation_get_no_education_avg_labor_cost(nations);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			return state.world.nation_get_basic_military_education_avg_labor_cost(nations);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			return state.world.nation_get_high_military_education_avg_labor_cost(nations);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+	auto avg_labor_price_set = [&](auto nations, auto val) {
+		if constexpr(labor_type == labor::no_education) {
+			state.world.nation_set_no_education_avg_labor_cost(nations, val);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			state.world.nation_set_basic_military_education_avg_labor_cost(nations, val);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			state.world.nation_set_high_military_education_avg_labor_cost(nations, val);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+
+	// reset buffer
+	state.world.execute_serial_over_nation([&](auto nations) {
+		weight_buf_set(nations, ve::fp_vector{ 0.0f });
+		avg_labor_price_set(nations, ve::fp_vector{ 0.0f });
+	});
+
+	// First, set the "raw" weight per prov
+	province::ve_for_each_land_province(state, [&](auto provinces) {
+		auto controllers = state.world.province_get_nation_from_province_control(provinces);
+		auto controller_valid = (controllers != dcon::nation_id{ } && nations::exists(state, controllers));
+		auto sat_weight = state.world.province_get_labor_expected_probability_to_buy(provinces, labor_type);
+		auto price_weight = 1.0f / (state.world.province_get_labor_price(provinces, labor_type));
+		auto supply_weight = state.world.province_get_labor_supply(provinces, labor_type);
+		auto raw_weight = ve::select(controller_valid, supply_weight * price_weight * sat_weight, 0.0f);
+		hire_weight_set(provinces, raw_weight);
+		// Then, add them into a per-nation buffer
+		auto nation_total_weights = weight_buf_get(controllers);
+		auto new_nation_total_weights = nation_total_weights + raw_weight;
+		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_weight) {
+			if (is_valid) {
+				weight_buf_set(nation, new_weight);
+			}
+		}, controllers, controller_valid, new_nation_total_weights);
+	});
+
+	// Lastly, set percentage weights, so that a nations' controlled provinces' weights all add up to 1.0f.
+	// Also compute and add up the avg labor price for the nation if it were to use these weights to hire
+	province::ve_for_each_land_province(state, [&](auto provinces) {
+		auto controllers = state.world.province_get_nation_from_province_control(provinces);
+		auto controller_valid = (controllers != dcon::nation_id{ } && nations::exists(state, controllers));
+		ve::fp_vector state_count = ve::apply([&](dcon::nation_id nation) {
+			return float(state.world.nation_get_state_control(nation).end() - state.world.nation_get_state_control(nation).begin());
+		}, controllers);
+
+		auto total_nation_weights = weight_buf_get(controllers);
+		auto controller_has_weight = (controller_valid && total_nation_weights > 0.0f);
+		auto raw_weight = hire_weight_get(provinces);
+		auto equally_split_demand = 1.0f / state_count;
+		auto percentage_weight = ve::select(controller_has_weight, raw_weight / total_nation_weights, equally_split_demand);
+		percentage_weight = ve::select(controller_valid, percentage_weight, 0.0f);
+		hire_weight_set(provinces, percentage_weight);
+		// add up the avg price for this labor type for the nation
+		auto labor_price = state.world.province_get_labor_price(provinces, labor_type);
+		auto price_to_add = labor_price * percentage_weight;
+		auto current_avg_price = avg_labor_price_get(controllers);
+		auto new_avg_price = current_avg_price + price_to_add;
+		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_price) {
+			if (is_valid){
+				avg_labor_price_set(nation, new_price);
+			}
+		}, controllers, controller_valid, new_avg_price);
+	});
+}
+
 
 template<price_estimation price_est, concepts::any_commodity_type com_type>
 float estimate_stockpile_total_purchase_cost(const sys::state& state, dcon::nation_id for_nation, const ve::vectorizable_buffer<float, com_type>& goods) {
@@ -1152,7 +1269,7 @@ dcon::unilateral_relationship_id nation_gives_direct_free_trade_rights(sys::stat
 }
 
 void update_yesterday_govt_stockpiles_cache(sys::state& state) {
-	state.world.execute_parallel_over_nation([&](auto nations) {
+	state.world.execute_serial_over_nation([&](auto nations) {
 		for_each_commodity_no_money(state, [&](dcon::commodity_id com_id) {
 			auto to_apply = state.world.nation_get_total_stockpiles(nations, com_id);
 			state.world.nation_set_yesterday_total_stockpiles(nations, com_id, to_apply);
@@ -2950,9 +3067,30 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 
 	set_profile_point(state, "start");
 
-	update_yesterday_govt_stockpiles_cache(state);
-
-	update_government_stockpile_market_demand_weights(state); // Functions will later will use these calculated values
+	// run hiring & demand weight computation in parallel with other stuff
+	concurrency::parallel_invoke(
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
+			update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
+			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
+			update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			update_government_stockpile_market_demand_weights(state); // Functions will later will use these calculated values
+		},
+		[&](){
+			update_yesterday_govt_stockpiles_cache(state);
+		}
+	);
 
 	
 
@@ -6093,9 +6231,32 @@ void regenerate_unsaved_values(sys::state& state) {
 	state.world.market_resize_satisfied_ratio_of_demanded_everyday_needs(state.world.pop_type_size());
 	state.world.market_resize_satisfied_ratio_of_demanded_luxury_needs(state.world.pop_type_size());
 
+	state.world.market_resize_government_stockpile_demand_weights(state.world.commodity_size());
 	state.world.nation_resize_total_stockpiles(state.world.commodity_size());
 
-	recreate_total_government_stockpiles(state);
+	concurrency::parallel_invoke(
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
+			update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
+			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
+			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
+			update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
+		},
+		[&]() {
+			update_government_stockpile_market_demand_weights(state); // Functions will later will use these calculated values
+		},
+		[&](){
+			recreate_total_government_stockpiles(state);
+		}
+	);
 }
 
 float government_consumption(sys::state& state, dcon::nation_id n, dcon::commodity_id c) {

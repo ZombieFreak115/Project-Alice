@@ -1991,6 +1991,18 @@ object {
 		tag{ save }
 	}
 	property {
+        name{ no_education_nation_hire_weight }
+        type{ float }
+    }
+    property {
+        name{ basic_military_education_nation_hire_weight }
+        type{ float }
+    }
+    property {
+        name{ high_military_education_nation_hire_weight }
+        type{ float }
+    }
+	property {
         name{ float_buffer_1 }
         type{ float }
         tag{ keep_after_state_reload }
@@ -4809,6 +4821,18 @@ object {
 		tag{ save }
 	}
 	property {
+        name{ no_education_avg_labor_cost }
+        type{ float }
+    }
+    property {
+        name{ basic_military_education_avg_labor_cost }
+        type{ float }
+    }
+     property {
+        name{ high_military_education_avg_labor_cost }
+        type{ float }
+    }
+	property {
 		name{ is_at_war_with }
 		type{ array{nation_id}{bitfield} }
 	}
@@ -4872,6 +4896,24 @@ object {
 		tag{ keep_after_state_reload }
 		tag { mp_checksum_excluded }
 	}
+	property {
+        name{ float_buffer_1 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_2 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_3 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
 }
 
 object{
@@ -4985,7 +5027,6 @@ object{
 	property {
 		name{ government_stockpile_demand_weights }
 		type{ array{commodity_id}{float} }
-		tag{ save }
 	}
 	property {
 		name{ stockpile_sales }
