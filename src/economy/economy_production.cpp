@@ -2047,14 +2047,14 @@ VALUE gradient_to_employment_change(VALUE gradient, VALUE wage, VALUE current_em
 			gradient > 0.f
 			? std::max(0.f, (sat - employment_strategy_caution) * employment_strategy_caution_multiplier)
 			: 1.f;
-		return (current_employment * 0.001f + 1.f) * gradient * mult;
+		return (current_employment * 0.005f + 10.f) * gradient * mult;
 	} else {
 		auto mult = ve::select(
 			gradient > 0.f,
 			ve::max(0.f, (sat - employment_strategy_caution) * employment_strategy_caution_multiplier),
 			1.f
 		);
-		return (current_employment * 0.001f + 1.f) * gradient * mult;
+		return (current_employment * 0.005f + 10.f) * gradient * mult;
 	}
 }
 template float gradient_to_employment_change<float>(float gradient, float wage, float current_employment, float sat);
@@ -2190,8 +2190,8 @@ void update_employment(sys::state& state, bool ignore_reality, float presim_empl
 			},
 			{ unqualified_throughput_multiplier, 1.f },
 			{
-				2.f * wage_no_education * (1.f + capitalists_greed) / (0.01f + state.world.province_get_labor_expected_probability_to_buy(pid, labor::no_education)),
-				2.f * wage_basic_education * (1.f + capitalists_greed) / (0.01f + state.world.province_get_labor_expected_probability_to_buy(pid, labor::basic_education))
+				wage_no_education * (1.f + capitalists_greed) / (0.01f + state.world.province_get_labor_expected_probability_to_buy(pid, labor::no_education)),
+				wage_basic_education * (1.f + capitalists_greed) / (0.01f + state.world.province_get_labor_expected_probability_to_buy(pid, labor::basic_education))
 			}
 		};
 
@@ -3006,6 +3006,16 @@ float factory_total_desired_employment_score(sys::state const& state, dcon::fact
 }
 float factory_total_employment_score(sys::state const& state, dcon::factory_id f) {
 	return factory_total_employment (state, f) / state.world.factory_get_size(f);
+}
+
+float factory_industry_score(sys::state const& state, dcon::factory_id f) {
+	auto fac_type = state.world.factory_get_building_type(f);
+	auto base_output = state.world.factory_type_get_output_amount(fac_type);
+	auto factory_output = state.world.factory_get_output(f);
+	auto effective_output = factory_output / base_output;
+
+	return effective_output * factory_industry_score_mult;
+
 }
 
 

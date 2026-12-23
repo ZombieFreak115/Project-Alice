@@ -2498,9 +2498,9 @@ std::vector<full_construction_factory> estimate_private_investment_construct(sys
 			continue; // already building
 
 		int32_t num_factories = province_factory_count(state, s);
-		auto urbanisation = state.world.province_get_advanced_province_building_max_private_size(s, advanced_province_buildings::list::local_cities_and_towns);
+		int32_t factory_cap = province_factory_count(state, s);
 
-		if(num_factories >= int32_t(state.defines.factories_per_state * urbanisation / economy::factories_per_state_required_city_size)) {
+		if(num_factories >= factory_cap) {
 			continue;
 		}
 
@@ -6689,33 +6689,35 @@ void prune_factories(sys::state& state) {
 
 		if(owner.get_is_player_controlled() && (rules & issue_rule::destroy_factory) != 0) // not for players who can manually destroy
 			continue;
+		int32_t factory_count = province_factory_count(state, pid);
+		int32_t factory_cap = province_factory_cap(state, pid);
+		// Only delete any factory in the province if we are at or above factory cap, to leave atleast one factory spot open minimum
+		if(factory_count >= factory_cap) {
+			dcon::factory_id deletion_choice;
 
-		dcon::factory_id deletion_choice;
-		int32_t factory_count = 0;
-
-		for(auto f : state.world.province_get_factory_location(pid)) {
-			++factory_count;
-			auto desired_employment = factory_total_desired_employment(state, f.get_factory());
-			bool unprofitable = f.get_factory().get_unprofitable();
-			if(
-				(desired_employment < 50.f && unprofitable)
-				&&
-				(!deletion_choice || state.world.factory_get_size(deletion_choice) > f.get_factory().get_size())
-			) {
-				deletion_choice = f.get_factory();
+			for(auto f : state.world.province_get_factory_location(pid)) {
+				auto desired_employment = factory_total_desired_employment(state, f.get_factory());
+				bool unprofitable = f.get_factory().get_unprofitable();
+				if(
+					(desired_employment < 50.f && unprofitable)
+					&&
+					(!deletion_choice || state.world.factory_get_size(deletion_choice) > f.get_factory().get_size())
+				) {
+					deletion_choice = f.get_factory();
+				}
 			}
-		}
 
-		// aggressive pruning
-		// to help building more healthy economy instead of 1 profitable giant factory with 6 small 0 scale factories
-		if(deletion_choice) {
-			auto production_type = state.world.factory_get_building_type(deletion_choice);
-			state.world.delete_factory(deletion_choice);
+			// aggressive pruning
+			// to help building more healthy economy instead of 1 profitable giant factory with 6 small 0 scale factories
+			if(deletion_choice) {
+				auto production_type = state.world.factory_get_building_type(deletion_choice);
+				state.world.delete_factory(deletion_choice);
 
-			for(auto proj : pid.get_factory_construction()) {
-				if(proj.get_type() == production_type) {
-					state.world.delete_factory_construction(proj);
-					break;
+				for(auto proj : pid.get_factory_construction()) {
+					if(proj.get_type() == production_type) {
+						state.world.delete_factory_construction(proj);
+						break;
+					}
 				}
 			}
 		}
