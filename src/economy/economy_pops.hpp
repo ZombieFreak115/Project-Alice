@@ -43,7 +43,6 @@ struct labor_ratio_wage {
 struct money_from_nation {
 	float pension;
 	float unemployment;
-	float military;
 	float investment;
 };
 

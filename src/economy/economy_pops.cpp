@@ -1412,35 +1412,15 @@ money_from_nation estimate_income_from_nation(sys::state const& state, dcon::pop
 		investment_budget
 		/ (investors + 1.f);
 
-	auto const m_spending = owner_spending * float(state.world.nation_get_military_spending(owner)) / 100.0f;
 
 	auto types = state.world.pop_get_poptype(pop);
 
-	auto ln_types = state.world.pop_type_get_life_needs_income_type(types);
-	auto en_types = state.world.pop_type_get_everyday_needs_income_type(types);
-	auto lx_types = state.world.pop_type_get_luxury_needs_income_type(types);
-
-	auto ln_costs = state.world.market_get_life_needs_costs(markets, types);
-	auto en_costs = state.world.market_get_everyday_needs_costs(markets, types);
-	auto lx_costs = state.world.market_get_luxury_needs_costs(markets, types);
-
-	auto total_costs = ln_costs + en_costs + lx_costs;
-
-	auto is_military_requires_life_needs = ln_types == int32_t(culture::income_type::military);
-	auto is_military_requires_everyday_needs = en_types == int32_t(culture::income_type::military);
-	auto is_military_requires_luxury_needs = lx_types == int32_t(culture::income_type::military);
-	auto is_military = is_military_requires_life_needs || is_military_requires_everyday_needs || is_military_requires_luxury_needs;
 	auto is_investor = (types == state.culture_definitions.capitalists) || (types == state.culture_definitions.aristocrat);
 
-	auto mil_pay = 0.f;
-	mil_pay += is_military_requires_life_needs ? m_spending * adj_size * ln_costs * payouts_spending_multiplier : 0.0f;
-	mil_pay += is_military_requires_everyday_needs ? m_spending * adj_size * en_costs * payouts_spending_multiplier : 0.0f;
-	mil_pay += is_military_requires_luxury_needs ? m_spending * adj_size * lx_costs * payouts_spending_multiplier : 0.0f;
 
 	return {
 		.pension = pension_per_person * size,
-		.unemployment = is_military ? 0.f : benefits_per_person * (size - pop_demographics::get_employment(state, pop)),
-		.military = mil_pay,
+		.unemployment = benefits_per_person * (size - pop_demographics::get_employment(state, pop)),
 		.investment = size * price_properties::labor::min * 0.05f + (is_investor ? payment_per_investor * size : 0.f)
 	};
 }
@@ -1513,7 +1493,6 @@ void update_income_national_subsidy(sys::state& state){
 				0.f
 			);
 
-		auto const m_spending = owner_spending * ve::to_float(state.world.nation_get_military_spending(owners)) / 100.0f;
 
 		auto types = state.world.pop_get_poptype(ids);
 
@@ -1533,12 +1512,8 @@ void update_income_national_subsidy(sys::state& state){
 
 		auto total_costs = ln_costs + en_costs + lx_costs;
 
-		auto acc_m = ve::select(ln_types == int32_t(culture::income_type::military), m_spending * adj_pop_of_type * ln_costs * payouts_spending_multiplier, 0.0f);
-
 
 		auto acc_u = pension_per_person * pop_of_type;
-
-		acc_m = acc_m + ve::select(en_types == int32_t(culture::income_type::military), m_spending * adj_pop_of_type * en_costs * payouts_spending_multiplier, 0.0f);
 
 		acc_u = acc_u + ve::select(
 			types == state.culture_definitions.capitalists,
@@ -1553,22 +1528,16 @@ void update_income_national_subsidy(sys::state& state){
 			0.0f
 		);
 
-		acc_m = acc_m + ve::select(lx_types == int32_t(culture::income_type::military), m_spending * adj_pop_of_type * lx_costs * payouts_spending_multiplier, 0.0f);
-
-		auto not_military = !((ln_types == int32_t(culture::income_type::military)) & (en_types == int32_t(culture::income_type::military)) & (lx_types == int32_t(culture::income_type::military)));
 		auto employment = pop_demographics::get_employment(state, ids);
-		acc_u = acc_u + ve::select(
-			not_military,
+		acc_u = acc_u +
 			benefits_per_person
-			* (pop_of_type - employment),
-			0.0f
-		);
+			* (pop_of_type - employment);
+
 
 		ve::fp_vector base_income = pop_of_type * price_properties::labor::min * 0.05f;
 
-		state.world.pop_set_savings(ids, state.inflation* state.world.pop_get_savings(ids) + (base_income + (acc_u + acc_m)));
+		state.world.pop_set_savings(ids, state.inflation * state.world.pop_get_savings(ids) + (base_income + acc_u));
 #ifndef NDEBUG
-		ve::apply([](float v) { assert(std::isfinite(v) && v >= 0); }, acc_m);
 		ve::apply([](float v) { assert(std::isfinite(v) && v >= 0); }, acc_u);
 #endif
 	});
@@ -1902,7 +1871,6 @@ float estimate_next_day_raw_income(
 
 	estimated +=
 		from_nation.investment
-		+ from_nation.military
 		+ from_nation.pension
 		+ from_nation.unemployment;
 
@@ -1926,7 +1894,6 @@ float estimate_next_day_budget_before_taxes(
 
 	estimated +=
 		from_nation.investment
-		+ from_nation.military
 		+ from_nation.pension
 		+ from_nation.unemployment;
 

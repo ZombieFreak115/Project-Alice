@@ -818,10 +818,8 @@ void update_budget(sys::state& state, bool presim) {
 			stockpile_budget_ratio *= 1.1f;
 		}
 
-		float soldiers_budget = soldiers_budget_ratio * base_income;
 		float overseas_budget = overseas_maintenance_budget_ratio * base_income;
 
-		float max_soldiers_budget = 1.f + economy::national_budget::estimate_pop_payouts_by_income_type(state, n, culture::income_type::military);
 		float max_overseas_budget = 1.f + economy::estimate_overseas_penalty_spending_before_refund(state, n);
 
 		// If State can build factories - why subsidize capitalists
@@ -840,8 +838,6 @@ void update_budget(sys::state& state, bool presim) {
 			n.set_domestic_investment_spending(int8_t(0));
 		}
 
-		float soldiers_max_ratio = 100.f * soldiers_budget / max_soldiers_budget;
-		soldiers_max_ratio = std::clamp(soldiers_max_ratio, 0.f, 100.f);
 
 		float overseas_max_ratio = std::clamp(100.f * overseas_budget / max_overseas_budget, 0.f, 100.f);
 
@@ -923,7 +919,7 @@ void update_budget(sys::state& state, bool presim) {
 		n.set_construction_spending(int8_t(construction_budget_ratio * 100.f));
 		n.set_stockpile_spending(int8_t(stockpile_budget_ratio * 100.f));
 
-		n.set_military_spending(int8_t(soldiers_max_ratio));
+		n.set_military_spending(int8_t(soldiers_budget_ratio * 100.0f));
 		n.set_overseas_spending(int8_t(overseas_max_ratio));
 
 

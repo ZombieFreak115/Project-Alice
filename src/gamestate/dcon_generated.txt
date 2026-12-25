@@ -2002,6 +2002,61 @@ object {
         name{ high_military_education_nation_hire_weight }
         type{ float }
     }
+    property {
+        name{ no_education_raw_hire_weight }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ basic_military_education_raw_hire_weight }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ high_military_education_raw_hire_weight }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ unqualified_soldier_employment_target }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ qualified_soldier_employment_target }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ unqualified_officer_employment_target }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ qualified_officer_employment_target }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ max_unqualified_soldier_employment }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ max_qualified_soldier_employment }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ max_unqualified_officer_employment }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ max_qualified_officer_employment }
+        type{ float }
+        tag { save }
+    }
 	property {
         name{ float_buffer_1 }
         type{ float }
@@ -4038,8 +4093,6 @@ object {
 	property{
 		name{ color }
 		type{ uint32_t }
-		
-		
 	}
 	property{
 		name{ masquerade_identity }
@@ -4435,6 +4488,11 @@ object {
 		type{ int8_t }
 		tag{ save }
 	}
+	property {
+        name{ army_quality_setting }
+        type{ uint8_t }
+        tag{ save }
+    }
 	property {
 		name{ subsidy_token_price }
 		type{ float }
@@ -4910,6 +4968,24 @@ object {
     }
     property {
         name{ float_buffer_3 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_4 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_5 }
+        type{ float }
+        tag{ keep_after_state_reload }
+        tag { mp_checksum_excluded }
+    }
+    property {
+        name{ float_buffer_6 }
         type{ float }
         tag{ keep_after_state_reload }
         tag { mp_checksum_excluded }

@@ -1,6 +1,8 @@
 // BEGIN prelude
 // END
 
+#include "military.hpp"
+
 namespace alice_ui {
 struct budgetwindow_main_income_amount_t;
 struct budgetwindow_main_expenses_amount_t;
@@ -1008,9 +1010,6 @@ void  budgetwindow_main_espenses_table_t::update(sys::state& state, layout_windo
 	add_section_header(budget_categories::education);
 	if(budget_categories::expanded[budget_categories::education]) {
 		add_bottom_spacer();
-		auto fraction = float(state.world.nation_get_education_spending(state.local_player_nation)) / 100.0f;
-		auto in = culture::income_type::education;
-		auto owner = state.local_player_nation;
 
 		auto bid = advanced_province_buildings::list::schools_and_universities;
 		auto& def = advanced_province_buildings::definitions[bid];
@@ -1079,34 +1078,17 @@ void  budgetwindow_main_espenses_table_t::update(sys::state& state, layout_windo
 	add_section_header(budget_categories::military);
 	if(budget_categories::expanded[budget_categories::military]) {
 		add_bottom_spacer();
-		auto fraction = float(state.world.nation_get_military_spending(state.local_player_nation)) / 100.0f;
-		auto in = culture::income_type::military;
-		state.world.nation_for_each_state_ownership(state.local_player_nation, [&](auto soid) {
-			auto local_state = state.world.state_ownership_get_state(soid);
-			auto market = state.world.state_instance_get_market_from_local_market(local_state);
-			float total = 0.0f;
-			state.world.for_each_pop_type([&](dcon::pop_type_id pt) {
-				auto adj_pop_of_type =
-					state.world.state_instance_get_demographics(local_state, demographics::to_key(state, pt)) / state.defines.alice_needs_scaling_factor;
 
-				if(adj_pop_of_type <= 0)
-					return;
+		state.world.nation_for_each_province_ownership_as_nation(state.local_player_nation, [&](auto poid) {
+			auto pid = state.world.province_ownership_get_province(poid);
+			auto total_payments =
+				 military::get_hired_unqualified_soldiers_salaries(state, pid) +
+				 military::get_hired_qualified_soldiers_salaries(state, pid) +
+				 military::get_hired_unqualified_officers_salaries(state, pid) +
+				 military::get_hired_qualified_officers_salaries(state, pid);
 
-				auto ln_type = culture::income_type(state.world.pop_type_get_life_needs_income_type(pt));
-				if(ln_type == in) {
-					total += adj_pop_of_type * state.world.market_get_life_needs_costs(market, pt);
-				}
-				auto en_type = culture::income_type(state.world.pop_type_get_everyday_needs_income_type(pt));
-				if(en_type == in) {
-					total += adj_pop_of_type * state.world.market_get_everyday_needs_costs(market, pt);
-				}
-				auto lx_type = culture::income_type(state.world.pop_type_get_luxury_needs_income_type(pt));
-				if(lx_type == in) {
-					total += adj_pop_of_type * state.world.market_get_luxury_needs_costs(market, pt);
-				}
-			});
-			if(total > 0.0f) {
-				add_budget_row(text::get_dynamic_state_name(state, local_state), total * fraction);
+			if(total_payments > 0.0f) {
+				add_budget_row(text::produce_simple_string(state, state.world.province_get_name(pid)), total_payments);
 			}
 		});
 	}

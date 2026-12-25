@@ -666,13 +666,8 @@ public:
 class nation_mobilization_size_text : public standard_nation_text {
 public:
 	std::string get_text(sys::state& state, dcon::nation_id nation_id) noexcept override {
-		int32_t sum = 0;
-		auto fat_id = dcon::fatten(state.world, nation_id);
-		for(auto prov_own : fat_id.get_province_ownership_as_nation()) {
-			auto prov = prov_own.get_province();
-			sum += military::mobilized_regiments_possible_from_province(state, prov.id);
-		}
-		return std::to_string(sum);
+		auto sum = int32_t(military::get_hired_unqualified_soldiers(state, nation_id) + military::get_hired_qualified_soldiers(state, nation_id) + military::get_hired_unqualified_officers(state, nation_id) + military::get_hired_qualified_officers(state, nation_id));
+		return text::prettify(sum);
 	}
 };
 

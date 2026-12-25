@@ -530,12 +530,24 @@ void set_province_controller(sys::state& state, dcon::province_id p, dcon::natio
 		}
 		if(owner) {
 			if(old_con == owner) {
+				// As control is taken away from the owner, set the max military employment targets to be the amount currently hired, so they cannot increase beyond this while it is occupied
+				state.world.province_set_max_unqualified_soldier_employment(p, military::get_hired_unqualified_soldiers(state, p));
+				state.world.province_set_max_qualified_soldier_employment(p, military::get_hired_qualified_soldiers(state, p));
+				state.world.province_set_max_unqualified_officer_employment(p, military::get_hired_unqualified_officers(state, p));
+				state.world.province_set_max_qualified_officer_employment(p, military::get_hired_qualified_officers(state, p));
+
 				state.world.nation_set_occupied_count(owner, uint16_t(state.world.nation_get_occupied_count(owner) + uint16_t(1)));
 				if(state.world.province_get_is_blockaded(p) && !is_overseas(state, p)) {
 					state.world.nation_set_central_blockaded(owner, uint16_t(state.world.nation_get_central_blockaded(owner) - uint16_t(1)));
 					assert(state.world.nation_get_central_blockaded(owner) >= 0);
 				}
 			} else if(n == owner) {
+				// As control is returned to the owner, reset the max military employment targets to 0
+				state.world.province_set_max_unqualified_soldier_employment(p, 0.0f);
+				state.world.province_set_max_qualified_soldier_employment(p, 0.0f);
+				state.world.province_set_max_unqualified_officer_employment(p, 0.0f);
+				state.world.province_set_max_qualified_officer_employment(p, 0.0f);
+
 				state.world.nation_set_occupied_count(owner, uint16_t(state.world.nation_get_occupied_count(owner) - uint16_t(1)));
 			}
 		}
@@ -588,6 +600,12 @@ void set_province_controller(sys::state& state, dcon::province_id p, dcon::rebel
 			}
 		}
 		if(owner && state.world.province_get_nation_from_province_control(p) == owner) {
+			// As control is taken away from the owner, set the max military employment targets to be the amount currently hired, so they cannot increase beyond this while it is occupied
+			state.world.province_set_max_unqualified_soldier_employment(p, military::get_hired_unqualified_soldiers(state, p));
+			state.world.province_set_max_qualified_soldier_employment(p, military::get_hired_qualified_soldiers(state, p));
+			state.world.province_set_max_unqualified_officer_employment(p, military::get_hired_unqualified_officers(state, p));
+			state.world.province_set_max_qualified_officer_employment(p, military::get_hired_qualified_officers(state, p));
+
 			state.world.nation_set_occupied_count(owner, uint16_t(state.world.nation_get_occupied_count(owner) + uint16_t(1)));
 			if(state.world.province_get_is_blockaded(p) && !is_overseas(state, p)) {
 				state.world.nation_set_central_blockaded(owner, uint16_t(state.world.nation_get_central_blockaded(owner) - uint16_t(1)));
@@ -1501,6 +1519,12 @@ void change_province_owner(sys::state& state, dcon::province_id id, dcon::nation
 			military::delete_regiment_safe_wrapper(state, reg);
 		}
 	}
+
+	// As control is now the same as it's owner, clear any potential military employment clamps
+	state.world.province_set_max_unqualified_soldier_employment(id, 0.0f);
+	state.world.province_set_max_qualified_soldier_employment(id, 0.0f);
+	state.world.province_set_max_unqualified_officer_employment(id, 0.0f);
+	state.world.province_set_max_qualified_officer_employment(id, 0.0f);
 
 	state.world.province_set_nation_from_province_ownership(id, new_owner);
 	state.world.province_set_rebel_faction_from_province_rebel_control(id, dcon::rebel_faction_id{});

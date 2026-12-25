@@ -580,7 +580,6 @@ void update_private_size(sys::state& state) {
 		auto build_time = state.economy_definitions.building_definitions[(size_t)(def.associated_building)].time;
 
 		province::for_each_market_province_parallel_over_market(state, [&](dcon::market_id mid, dcon::state_instance_id sid, dcon::province_id pid) {
-			auto owner = state.world.province_get_nation_from_province_ownership(pid);
 			auto cost_of_labor = state.world.province_get_labor_price(pid, def.throughput_labour_type);
 			auto material_cost_per_constructed_unit = 0.f;
 			for(size_t i = 0; i < economy::commodity_set::set_size; i++) {

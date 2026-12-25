@@ -211,12 +211,6 @@ struct spending_cost {
 	float total;
 };
 
-spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float budget);
-// Sets army demand to be purchased to govt stockpiles.Will set the demand in states which is deemed the most likely to be able to satisfy the demand locally
-void populate_army_consumption(sys::state& state);
-// Sets navy demand to be purchased to govt stockpiles.Will set the demand in states which is deemed the most likely to be able to satisfy the demand locally
-void populate_navy_consumption(sys::state& state);
-
 // Returns factory types for which commodity is an output good
 std::vector<dcon::factory_type_id> commodity_get_factory_types_as_output(sys::state const& state, dcon::commodity_id output_good) {
 	std::vector<dcon::factory_type_id> types;
@@ -613,9 +607,10 @@ void update_government_stockpile_market_demand_weights(sys::state& state) {
 
 
 }
+constexpr float hiring_weight_change_rate = 0.1f;
 
-template<int32_t labor_type, typename buffer_getter, typename buffer_setter>
-void update_government_military_hiring_weights(sys::state& state, buffer_getter&& weight_buf_get, buffer_setter&& weight_buf_set) {
+template<int32_t labor_type, typename nation_float_getter, typename nation_float_setter>
+void update_government_military_hiring_weights(sys::state& state, nation_float_getter&& total_weight_buf_get, nation_float_setter&& total_weight_buf_set) {
 	// Since nations can only currently hire no education, basic military education and high military education pops directly we map it to the fields like so
 	// If a nation can eventually hire all different types of labor directly, then these dcon fields should be turned into an full array indexed by labor...
 	auto hire_weight_get = [&](auto provinces) {
@@ -646,8 +641,6 @@ void update_government_military_hiring_weights(sys::state& state, buffer_getter&
 			static_assert(false, "Unknown labor_type");
 		}
 	};
-
-
 	auto avg_labor_price_get = [&](auto nations) {
 		if constexpr(labor_type == labor::no_education) {
 			return state.world.nation_get_no_education_avg_labor_cost(nations);
@@ -677,57 +670,88 @@ void update_government_military_hiring_weights(sys::state& state, buffer_getter&
 		}
 	};
 
+	auto raw_hire_weight_get = [&](auto provs) {
+		if constexpr(labor_type == labor::no_education) {
+			return state.world.province_get_no_education_raw_hire_weight(provs);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			return state.world.province_get_basic_military_education_raw_hire_weight(provs);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			return state.world.province_get_high_military_education_raw_hire_weight(provs);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+	auto raw_hire_weight_set = [&](auto provs, auto val) {
+		if constexpr(labor_type == labor::no_education) {
+			state.world.province_set_no_education_raw_hire_weight(provs, val);
+		}
+		else if constexpr(labor_type == labor::basic_military_education) {
+			state.world.province_set_basic_military_education_raw_hire_weight(provs, val);
+		}
+		else if constexpr(labor_type == labor::high_military_education) {
+			state.world.province_set_high_military_education_raw_hire_weight(provs, val);
+		}
+		else {
+			static_assert(false, "Unknown labor_type");
+		}
+	};
+
 	// reset buffer
 	state.world.execute_serial_over_nation([&](auto nations) {
-		weight_buf_set(nations, ve::fp_vector{ 0.0f });
+		total_weight_buf_set(nations, ve::fp_vector{ 0.0f });
 		avg_labor_price_set(nations, ve::fp_vector{ 0.0f });
 	});
 
 	// First, set the "raw" weight per prov
 	province::ve_for_each_land_province(state, [&](auto provinces) {
-		auto controllers = state.world.province_get_nation_from_province_control(provinces);
-		auto controller_valid = (controllers != dcon::nation_id{ } && nations::exists(state, controllers));
+		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
+		auto owners_valid = (owners != dcon::nation_id{ } && nations::exists(state, owners));
 		auto sat_weight = state.world.province_get_labor_expected_probability_to_buy(provinces, labor_type);
-		auto price_weight = 1.0f / (state.world.province_get_labor_price(provinces, labor_type));
+		auto price_weight = 1.0f / (state.world.province_get_labor_price(provinces, labor_type) + price_properties::labor::min);
 		auto supply_weight = state.world.province_get_labor_supply(provinces, labor_type);
-		auto raw_weight = ve::select(controller_valid, supply_weight * price_weight * sat_weight, 0.0f);
-		hire_weight_set(provinces, raw_weight);
+		auto raw_weight = ve::select(owners_valid, supply_weight * price_weight * sat_weight, 0.0f);
+		auto last_raw_weight = raw_hire_weight_get(provinces);
+		raw_weight = raw_weight * hiring_weight_change_rate + last_raw_weight * (1.0f - hiring_weight_change_rate);
+		raw_hire_weight_set(provinces, raw_weight);
 		// Then, add them into a per-nation buffer
-		auto nation_total_weights = weight_buf_get(controllers);
+		auto nation_total_weights = total_weight_buf_get(owners);
 		auto new_nation_total_weights = nation_total_weights + raw_weight;
 		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_weight) {
 			if (is_valid) {
-				weight_buf_set(nation, new_weight);
+				total_weight_buf_set(nation, new_weight);
 			}
-		}, controllers, controller_valid, new_nation_total_weights);
+		}, owners, owners_valid, new_nation_total_weights);
 	});
 
 	// Lastly, set percentage weights, so that a nations' controlled provinces' weights all add up to 1.0f.
 	// Also compute and add up the avg labor price for the nation if it were to use these weights to hire
 	province::ve_for_each_land_province(state, [&](auto provinces) {
-		auto controllers = state.world.province_get_nation_from_province_control(provinces);
-		auto controller_valid = (controllers != dcon::nation_id{ } && nations::exists(state, controllers));
+		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
+		auto owners_valid = (owners != dcon::nation_id{ } && nations::exists(state, owners));
 		ve::fp_vector state_count = ve::apply([&](dcon::nation_id nation) {
 			return float(state.world.nation_get_state_control(nation).end() - state.world.nation_get_state_control(nation).begin());
-		}, controllers);
+		}, owners);
 
-		auto total_nation_weights = weight_buf_get(controllers);
-		auto controller_has_weight = (controller_valid && total_nation_weights > 0.0f);
-		auto raw_weight = hire_weight_get(provinces);
+		auto total_nation_weights = total_weight_buf_get(owners);
+		auto owner_has_weight = (owners_valid && total_nation_weights > 0.0f);
+		auto raw_weight = raw_hire_weight_get(provinces);
 		auto equally_split_demand = 1.0f / state_count;
-		auto percentage_weight = ve::select(controller_has_weight, raw_weight / total_nation_weights, equally_split_demand);
-		percentage_weight = ve::select(controller_valid, percentage_weight, 0.0f);
+		auto percentage_weight = ve::select(owner_has_weight, raw_weight / total_nation_weights, equally_split_demand);
+		percentage_weight = ve::select(owners_valid, percentage_weight, 0.0f);
 		hire_weight_set(provinces, percentage_weight);
 		// add up the avg price for this labor type for the nation
-		auto labor_price = state.world.province_get_labor_price(provinces, labor_type);
+		auto labor_price = state.world.province_get_labor_price(provinces, labor_type) + price_properties::labor::min;
 		auto price_to_add = labor_price * percentage_weight;
-		auto current_avg_price = avg_labor_price_get(controllers);
+		auto current_avg_price = avg_labor_price_get(owners);
 		auto new_avg_price = current_avg_price + price_to_add;
 		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_price) {
-			if (is_valid){
+			if (is_valid) {
 				avg_labor_price_set(nation, new_price);
 			}
-		}, controllers, controller_valid, new_avg_price);
+		}, owners, owners_valid, new_avg_price);
 	});
 }
 
@@ -1087,6 +1111,284 @@ total_stockpile_spendings_by_commodity estimate_total_stockpile_spendings_by_com
 		.stockpile_filling_spendings = estimate_government_stockpile_filling_spending_by_commodity_before_refund(state, nation_as, stockpile_filling_budget)
 	};
 	return result;
+}
+void populate_military_employment(sys::state& state) {
+
+	auto expected_unqualified_soldier_target_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
+	auto expected_unqualified_soldier_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_1(nations, val); };
+
+	auto expected_qualified_soldier_target_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
+	auto expected_qualified_soldier_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_2(nations, val); };
+
+	auto expected_unqualified_officer_target_get = [&](auto nations) {return state.world.nation_get_float_buffer_3(nations); };
+	auto expected_unqualified_officer_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_3(nations, val); };
+
+	auto expected_qualified_officer_target_get = [&](auto nations) {return state.world.nation_get_float_buffer_4(nations); };
+	auto expected_qualified_officer_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_4(nations, val); };
+
+	float officer_ratio = 0.01f; // TODO: set this in unit definition file and sum up an avg of all nation-owned units here
+	float soldier_ratio = 0.99f;
+
+	state.world.execute_serial_over_nation([&](auto nations) {
+		auto base_budget = state.world.nation_get_last_base_budget(nations);
+		auto mil_priority = ve::to_float(state.world.nation_get_military_spending(nations)) / 100.f;
+		auto military_budget = ve::max(ve::fp_vector{0.0f}, base_budget * mil_priority);
+		// Add 1 as the setting may be zero
+		// When army quality setting is at zero, both unqualified and qualified military personnel have equal weights
+		// and only their relative wage matters, ie if unqualified has a wage of 1 and qualified a wage of 10, then
+		// unqualified would get a final weight of 9, vs qualified weight of 1.
+		auto army_quality_setting = ve::to_float( state.world.nation_get_army_quality_setting(nations) + 1);
+
+		float unqualified_weight = 1.0f;
+		auto qualified_weight = army_quality_setting;
+
+		auto avg_no_edu_labor_price = state.world.nation_get_no_education_avg_labor_cost(nations);
+		auto avg_basic_mil_edu_labor_price = state.world.nation_get_basic_military_education_avg_labor_cost(nations);
+		auto avg_high_mil_edu_labor_price = state.world.nation_get_high_military_education_avg_labor_cost(nations);
+
+		// Compute national weight depending on the army quality setting and the hiring price
+		auto qualified_soldier_weight = qualified_weight * soldier_ratio / avg_basic_mil_edu_labor_price;
+		auto unqualified_soldier_weight = unqualified_weight * soldier_ratio / avg_no_edu_labor_price ;
+		auto qualified_officer_weight =  qualified_weight * officer_ratio / avg_high_mil_edu_labor_price;
+		auto unqualified_officer_weight = unqualified_weight * officer_ratio / avg_basic_mil_edu_labor_price;
+
+		auto total_weight = qualified_soldier_weight + unqualified_soldier_weight + qualified_officer_weight + unqualified_officer_weight;
+		// get percentage weight
+		qualified_soldier_weight = qualified_soldier_weight / total_weight;
+		unqualified_soldier_weight = unqualified_soldier_weight / total_weight;
+		qualified_officer_weight = qualified_officer_weight / total_weight;
+		unqualified_officer_weight = unqualified_officer_weight / total_weight;
+
+		// calc national budget for each
+		auto qualified_soldier_budget = qualified_soldier_weight * military_budget;
+		auto unqualified_soldier_budget = unqualified_soldier_weight *  military_budget;
+		auto qualified_officer_budget = qualified_officer_weight * military_budget;
+		auto unqualified_officer_budget = unqualified_officer_weight * military_budget;
+
+		// calc national targets, to be applied on province level later
+		auto qualified_soldier_target = qualified_soldier_budget / avg_basic_mil_edu_labor_price;
+		auto unqualified_soldier_target = unqualified_soldier_budget / avg_no_edu_labor_price;
+		auto qualified_officer_target = qualified_officer_budget / avg_high_mil_edu_labor_price;
+		auto unqualified_officer_target = unqualified_officer_budget / avg_basic_mil_edu_labor_price;
+
+		expected_qualified_soldier_target_set(nations, qualified_soldier_target);
+		expected_unqualified_soldier_target_set(nations, unqualified_soldier_target);
+		expected_qualified_officer_target_set(nations, qualified_officer_target);
+		expected_unqualified_officer_target_set(nations, unqualified_officer_target);
+	});
+	province::ve_for_each_land_province(state, [&](auto provinces) {
+		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
+		auto controllers = state.world.province_get_nation_from_province_control(provinces);
+		auto owners_valid = owners != dcon::nation_id{};
+		auto is_occupied = (owners != controllers);
+		auto no_edu_hire_weight = state.world.province_get_no_education_nation_hire_weight(provinces);
+		auto basic_mil_edu_hire_weight = state.world.province_get_basic_military_education_nation_hire_weight(provinces);
+		auto high_mil_edu_hire_weight = state.world.province_get_high_military_education_nation_hire_weight(provinces);
+
+		auto max_unqualified_soldiers = state.world.province_get_max_unqualified_soldier_employment(provinces);
+		auto max_qualified_soldiers = state.world.province_get_max_qualified_soldier_employment(provinces);
+		auto max_unqualified_officers = state.world.province_get_max_unqualified_officer_employment(provinces);
+		auto max_qualified_officers = state.world.province_get_max_qualified_officer_employment(provinces);
+		// If the province is occupied, then clamp it to the max employment amount. This amount is set when an occupation is done
+		// So that the amount of soldiers employed is kept (but cannot go above) the employed amount at the time of the occupation
+		// The max employment amount shall decrease when a regiment connected to said province takes pop damage
+		auto unqualified_soldier_local_target = no_edu_hire_weight * expected_unqualified_soldier_target_get(owners);
+		unqualified_soldier_local_target = ve::select(is_occupied, ve::max(unqualified_soldier_local_target, max_unqualified_soldiers), unqualified_soldier_local_target);
+		auto qualified_soldier_local_target = basic_mil_edu_hire_weight * expected_qualified_soldier_target_get(owners);
+		qualified_soldier_local_target = ve::select(is_occupied, ve::max(qualified_soldier_local_target, max_qualified_soldiers), qualified_soldier_local_target);
+
+		auto unqualified_officer_local_target = basic_mil_edu_hire_weight * expected_unqualified_officer_target_get(owners);
+		unqualified_officer_local_target = ve::select(is_occupied, ve::max(unqualified_officer_local_target, max_unqualified_officers), unqualified_officer_local_target);
+		auto qualified_officer_local_target = high_mil_edu_hire_weight * expected_qualified_officer_target_get(owners);
+		qualified_officer_local_target = ve::select(is_occupied, ve::max(qualified_officer_local_target, max_qualified_officers), qualified_officer_local_target);
+
+		// Sanity check for invalid (uncolonized) provinces
+
+		unqualified_soldier_local_target = ve::select(owners_valid, unqualified_soldier_local_target, 0.0f);
+		qualified_soldier_local_target = ve::select(owners_valid, qualified_soldier_local_target, 0.0f);
+		unqualified_officer_local_target = ve::select(owners_valid, unqualified_officer_local_target, 0.0f);
+		qualified_officer_local_target = ve::select(owners_valid, qualified_officer_local_target, 0.0f);
+
+		// Store the values and add the demand
+		state.world.province_set_unqualified_soldier_employment_target(provinces, unqualified_soldier_local_target);
+		state.world.province_set_qualified_soldier_employment_target(provinces, qualified_soldier_local_target);
+		state.world.province_set_unqualified_officer_employment_target(provinces, unqualified_officer_local_target);
+		state.world.province_set_qualified_officer_employment_target(provinces, qualified_officer_local_target);
+
+		auto cur_no_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::no_education);
+		state.world.province_set_labor_demand(provinces, labor::no_education, cur_no_edu_labor_demand + unqualified_soldier_local_target);
+
+		auto cur_mil_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::basic_military_education);
+		state.world.province_set_labor_demand(provinces, labor::basic_military_education, cur_mil_edu_labor_demand +  qualified_soldier_local_target + unqualified_officer_local_target);
+
+		auto cur_high_mil_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::high_military_education);
+		state.world.province_set_labor_demand(provinces, labor::high_military_education, cur_mil_edu_labor_demand + qualified_officer_local_target);
+	});
+
+}
+
+void populate_army_consumption(sys::state& state) {
+	static auto current_budget = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
+	static auto expected_total_price = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
+	{
+		static uint32_t old_count = 1;
+		auto new_count = state.world.nation_size();
+		if(new_count > old_count) {
+			current_budget = state.world.nation_make_vectorizable_float_buffer();
+			expected_total_price = state.world.nation_make_vectorizable_float_buffer();
+			old_count = new_count;
+		}
+	}
+	// Nobody should be using this dcon buffer at this time, so we can re-use it
+	auto demand_buffer_set = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id, auto val) {
+		state.world.nation_set_unit_supply_and_build_commodity_float_buffer_1(nation, com_id, val);
+	};
+	auto demand_buffer_get = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id) {
+		return state.world.nation_get_unit_supply_and_build_commodity_float_buffer_1(nation, com_id);
+	};
+	// Set nation budget values and reset buffer
+	state.world.execute_serial_over_nation([&](auto ids) {
+		auto base_budget = state.world.nation_get_last_base_budget(ids);
+		auto army_priority = ve::to_float(state.world.nation_get_land_spending(ids)) / 100.f;
+		current_budget.set(ids, ve::max(0.f, base_budget * army_priority));
+		expected_total_price.set(ids, 0.0f);
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			demand_buffer_set(ids, com_id, ve::fp_vector{ 0.0f });
+		});
+	});
+	// Add up total commodity demand from regiments per nation. We always want to populate demand as if we are trying to buy as many goods as it would take to fully supply all units, clamped by the budget allocated
+	state.world.for_each_regiment([&](dcon::regiment_id regiment) {
+		auto army = state.world.regiment_get_army_from_army_membership(regiment);
+		auto nation = state.world.army_get_controller_from_army_control(army);
+		if(nation) {
+			auto accumulate_consumption = [&](dcon::commodity_id com_id, float amount) {
+				auto union_com_id = state.world.commodity_get_unit_supply_and_build_commodity(com_id);
+				demand_buffer_set(nation, union_com_id, demand_buffer_get(nation, union_com_id) + amount);
+			};
+			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::supply>(state, nation, regiment, accumulate_consumption);
+			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::reinforcement>(state, nation, regiment, accumulate_consumption);
+		}
+	});
+	// Calculate the total expected price per nation, when taking into account demand weights in their controlled states.
+	// We need to calculate this to be a modifier on demand later
+	state.world.execute_serial_over_market([&](auto markets) {
+		auto states = state.world.market_get_zone_from_local_market(markets);
+		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
+		auto nations_valid = ve::apply([&](dcon::nation_id nation) {
+			return state.world.nation_is_valid(nation);
+		}, controllers);
+
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			auto nations_demand = demand_buffer_get(controllers, com_id);
+			auto base_com_id = economy::unit_commodity_get_base_commodity(state, com_id);
+			auto expected_stockpile_price = get_estimated_state_stockpile_purchase_price<price_estimation::theoretical_max>(state, markets, base_com_id, nations_demand);
+			ve::apply([&](float expected_price, dcon::nation_id nation, bool valid) {
+				if (valid) {
+					expected_total_price.set(nation, expected_total_price.get(nation) + expected_price);
+				}
+			}, expected_stockpile_price, controllers, nations_valid);
+		});
+	});
+	// Calculate the actual amount of demand to apply on each market, depending on the nation budget and how much we are expected to be able to afford
+	state.world.execute_serial_over_market([&](auto markets) {
+		auto states = state.world.market_get_zone_from_local_market(markets);
+		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
+		auto controllers_valid = ve::apply([&](dcon::nation_id nation) {
+			return state.world.nation_is_valid(nation);
+		}, controllers);
+		auto total_expected_price = expected_total_price.get(controllers);
+		auto nation_budget = current_budget.get(controllers);
+		auto can_afford_mult = ve::select(total_expected_price == 0, max_army_required_spend, ve::min(nation_budget / total_expected_price, max_army_required_spend));
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			dcon::commodity_id base_commodity = economy::unit_commodity_get_base_commodity(state, com_id);
+			auto percentage_weight = state.world.market_get_government_stockpile_demand_weights(markets, base_commodity);
+			auto total_demand = demand_buffer_get(controllers, com_id);
+			auto can_purchase = total_demand * percentage_weight * can_afford_mult;
+			state.world.market_set_army_demand(markets, base_commodity, ve::select(controllers_valid, can_purchase, 0.0f));
+		});
+	});
+}
+
+void populate_navy_consumption(sys::state& state) {
+
+	static auto current_budget = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
+	static auto expected_total_price = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
+	{
+		static uint32_t old_count = 1;
+		auto new_count = state.world.nation_size();
+		if (new_count > old_count) {
+			current_budget = state.world.nation_make_vectorizable_float_buffer();
+			expected_total_price = state.world.nation_make_vectorizable_float_buffer();
+			old_count = new_count;
+		}
+	}
+	// Nobody should be using this dcon buffer at this time, so we can re-use it. Buffer 1 is already used in parallel by populating army demand...
+	auto demand_buffer_set = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id, auto val) {
+		state.world.nation_set_unit_supply_and_build_commodity_float_buffer_2(nation, com_id, val);
+	};
+	auto demand_buffer_get = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id) {
+		return state.world.nation_get_unit_supply_and_build_commodity_float_buffer_2(nation, com_id);
+	};
+	// Set nation budget values and reset buffer
+	state.world.execute_serial_over_nation([&](auto ids) {
+		auto base_budget = state.world.nation_get_last_base_budget(ids);
+		auto army_priority = ve::to_float(state.world.nation_get_naval_spending(ids)) / 100.f;
+		current_budget.set(ids, ve::max(0.f, base_budget * army_priority));
+		expected_total_price.set(ids, 0.0f);
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			demand_buffer_set(ids, com_id, ve::fp_vector{ 0.0f });
+		});
+	});
+	// Add up total commodity demand from ships per nation. We always want to populate demand as if we are trying to buy as many goods as it would take to fully supply all units, clamped by the budget allocated
+	state.world.for_each_ship([&](dcon::ship_id ship) {
+		auto navy = state.world.ship_get_navy_from_navy_membership(ship);
+		auto nation = state.world.navy_get_controller_from_navy_control(navy);
+		if(nation) {
+			auto accumulate_consumption = [&](dcon::commodity_id com_id, float amount) {
+				auto union_com_id = state.world.commodity_get_unit_supply_and_build_commodity(com_id);
+				demand_buffer_set(nation, union_com_id, demand_buffer_get(nation, union_com_id) + amount);
+			};
+			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::supply>(state, nation, ship, accumulate_consumption);
+			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::reinforcement>(state, nation, ship, accumulate_consumption);
+		}
+	});
+	// Calculate the total expected price per nation, when taking into account demand weights in their controlled states.
+	// We need to calculate this to be a modifier on demand later
+	state.world.execute_serial_over_market([&](auto markets) {
+		auto states = state.world.market_get_zone_from_local_market(markets);
+		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
+		auto nations_valid = ve::apply([&](dcon::nation_id nation) {
+			return state.world.nation_is_valid(nation);
+		}, controllers);
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			auto nations_demand = demand_buffer_get(controllers, com_id);
+			auto base_com_id = economy::unit_commodity_get_base_commodity(state, com_id);
+			auto expected_stockpile_price = get_estimated_state_stockpile_purchase_price<price_estimation::theoretical_max>(state, markets, base_com_id, nations_demand);
+			ve::apply([&](float expected_price, dcon::nation_id nation, bool valid) {
+				if (valid) {
+					expected_total_price.set(nation, expected_total_price.get(nation) + expected_price);
+				}
+			}, expected_stockpile_price, controllers, nations_valid);
+		});
+	});
+	// Calculate the actual amount of demand to apply on each market, depending on the nation budget and how much we are expected to be able to afford
+	state.world.execute_serial_over_market([&](auto markets) {
+		auto states = state.world.market_get_zone_from_local_market(markets);
+		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
+		auto controllers_valid = ve::apply([&](dcon::nation_id nation) {
+			return state.world.nation_is_valid(nation);
+		}, controllers);
+		auto total_expected_price = expected_total_price.get(controllers);
+		auto nation_budget = current_budget.get(controllers);
+		auto can_afford_mult = ve::select(total_expected_price == 0, max_navy_required_spend, ve::min(nation_budget / total_expected_price, max_navy_required_spend));
+		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
+			dcon::commodity_id base_commodity = economy::unit_commodity_get_base_commodity(state, com_id);
+			auto percentage_weight = state.world.market_get_government_stockpile_demand_weights(markets, base_commodity);
+			auto total_demand = demand_buffer_get(controllers, com_id);
+			auto can_purchase = total_demand * percentage_weight * can_afford_mult;
+			state.world.market_set_navy_demand(markets, base_commodity, ve::select(controllers_valid, can_purchase, 0.0f));
+		});
+	});
 }
 
 
@@ -1662,10 +1964,28 @@ void initialize(sys::state& state) {
 
 	update_government_stockpile_market_demand_weights(state);
 
+	{
+		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
+		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
+		update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+	}
+	{
+		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
+		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
+		update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
+	}
+	{
+		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
+		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
+		update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
+	}
+
 	populate_army_consumption(state);
 	populate_navy_consumption(state);
 	populate_government_stockpile_demand(state);
 	populate_government_construction_consumption(state);
+
+	populate_military_employment(state);
 
 	state.world.for_each_nation([&](dcon::nation_id n) {
 		state.world.nation_set_treasury(n, 1000.f);
@@ -1964,172 +2284,6 @@ float convex_function(float x) {
 	return 1.f - (1.f - x) * (1.f - x);
 }
 
-
-
-void populate_army_consumption(sys::state& state) {
-	static auto current_budget = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
-	static auto expected_total_price = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
-	{
-		static uint32_t old_count = 1;
-		auto new_count = state.world.nation_size();
-		if(new_count > old_count) {
-			current_budget = state.world.nation_make_vectorizable_float_buffer();
-			expected_total_price = state.world.nation_make_vectorizable_float_buffer();
-			old_count = new_count;
-		}
-	}
-	// Nobody should be using this dcon buffer at this time, so we can re-use it
-	auto demand_buffer_set = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id, auto val) {
-		state.world.nation_set_unit_supply_and_build_commodity_float_buffer_1(nation, com_id, val);
-	};
-	auto demand_buffer_get = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id) {
-		return state.world.nation_get_unit_supply_and_build_commodity_float_buffer_1(nation, com_id);
-	};
-	// Set nation budget values and reset buffer
-	state.world.execute_serial_over_nation([&](auto ids) {
-		auto base_budget = state.world.nation_get_last_base_budget(ids);
-		auto army_priority = ve::to_float(state.world.nation_get_land_spending(ids)) / 100.f;
-		current_budget.set(ids, ve::max(0.f, base_budget * army_priority));
-		expected_total_price.set(ids, 0.0f);
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			demand_buffer_set(ids, com_id, ve::fp_vector{ 0.0f });
-		});
-	});
-	// Add up total commodity demand from regiments per nation. We always want to populate demand as if we are trying to buy as many goods as it would take to fully supply all units, clamped by the budget allocated
-	state.world.for_each_regiment([&](dcon::regiment_id regiment) {
-		auto army = state.world.regiment_get_army_from_army_membership(regiment);
-		auto nation = state.world.army_get_controller_from_army_control(army);
-		if(nation) {
-			auto accumulate_consumption = [&](dcon::commodity_id com_id, float amount) {
-				auto union_com_id = state.world.commodity_get_unit_supply_and_build_commodity(com_id);
-				demand_buffer_set(nation, union_com_id, demand_buffer_get(nation, union_com_id) + amount);
-			};
-			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::supply>(state, nation, regiment, accumulate_consumption);
-			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::reinforcement>(state, nation, regiment, accumulate_consumption);
-		}
-	});
-	// Calculate the total expected price per nation, when taking into account demand weights in their controlled states.
-	// We need to calculate this to be a modifier on demand later
-	state.world.execute_serial_over_market([&](auto markets) {
-		auto states = state.world.market_get_zone_from_local_market(markets);
-		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
-		auto nations_valid = ve::apply([&](dcon::nation_id nation) {
-			return state.world.nation_is_valid(nation);
-		}, controllers);
-
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			auto nations_demand = demand_buffer_get(controllers, com_id);
-			auto base_com_id = economy::unit_commodity_get_base_commodity(state, com_id);
-			auto expected_stockpile_price = get_estimated_state_stockpile_purchase_price<price_estimation::theoretical_max>(state, markets, base_com_id, nations_demand);
-			ve::apply([&](float expected_price, dcon::nation_id nation, bool valid) {
-				if (valid) {
-					expected_total_price.set(nation, expected_total_price.get(nation) + expected_price);
-				}
-			}, expected_stockpile_price, controllers, nations_valid);
-		});
-	});
-	// Calculate the actual amount of demand to apply on each market, depending on the nation budget and how much we are expected to be able to afford
-	state.world.execute_serial_over_market([&](auto markets) {
-		auto states = state.world.market_get_zone_from_local_market(markets);
-		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
-		auto controllers_valid = ve::apply([&](dcon::nation_id nation) {
-			return state.world.nation_is_valid(nation);
-		}, controllers);
-		auto total_expected_price = expected_total_price.get(controllers);
-		auto nation_budget = current_budget.get(controllers);
-		auto can_afford_mult = ve::select(total_expected_price == 0, max_army_required_spend, ve::min(nation_budget / total_expected_price, max_army_required_spend));
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			dcon::commodity_id base_commodity = economy::unit_commodity_get_base_commodity(state, com_id);
-			auto percentage_weight = state.world.market_get_government_stockpile_demand_weights(markets, base_commodity);
-			auto total_demand = demand_buffer_get(controllers, com_id);
-			auto can_purchase = total_demand * percentage_weight * can_afford_mult;
-			state.world.market_set_army_demand(markets, base_commodity, ve::select(controllers_valid, can_purchase, 0.0f));
-		});
-	});
-}
-
-void populate_navy_consumption(sys::state& state) {
-
-	static auto current_budget = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
-	static auto expected_total_price = ve::vectorizable_buffer<float, dcon::nation_id>(uint32_t(1));
-	{
-		static uint32_t old_count = 1;
-		auto new_count = state.world.nation_size();
-		if (new_count > old_count) {
-			current_budget = state.world.nation_make_vectorizable_float_buffer();
-			expected_total_price = state.world.nation_make_vectorizable_float_buffer();
-			old_count = new_count;
-		}
-	}
-	// Nobody should be using this dcon buffer at this time, so we can re-use it. Buffer 1 is already used in parallel by populating army demand...
-	auto demand_buffer_set = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id, auto val) {
-		state.world.nation_set_unit_supply_and_build_commodity_float_buffer_2(nation, com_id, val);
-	};
-	auto demand_buffer_get = [&](auto nation, dcon::unit_supply_and_build_commodity_id com_id) {
-		return state.world.nation_get_unit_supply_and_build_commodity_float_buffer_2(nation, com_id);
-	};
-	// Set nation budget values and reset buffer
-	state.world.execute_serial_over_nation([&](auto ids) {
-		auto base_budget = state.world.nation_get_last_base_budget(ids);
-		auto army_priority = ve::to_float(state.world.nation_get_naval_spending(ids)) / 100.f;
-		current_budget.set(ids, ve::max(0.f, base_budget * army_priority));
-		expected_total_price.set(ids, 0.0f);
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			demand_buffer_set(ids, com_id, ve::fp_vector{ 0.0f });
-		});
-	});
-	// Add up total commodity demand from ships per nation. We always want to populate demand as if we are trying to buy as many goods as it would take to fully supply all units, clamped by the budget allocated
-	state.world.for_each_ship([&](dcon::ship_id ship) {
-		auto navy = state.world.ship_get_navy_from_navy_membership(ship);
-		auto nation = state.world.navy_get_controller_from_navy_control(navy);
-		if(nation) {
-			auto accumulate_consumption = [&](dcon::commodity_id com_id, float amount) {
-				auto union_com_id = state.world.commodity_get_unit_supply_and_build_commodity(com_id);
-				demand_buffer_set(nation, union_com_id, demand_buffer_get(nation, union_com_id) + amount);
-			};
-			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::supply>(state, nation, ship, accumulate_consumption);
-			military::accumulate_subunit_daily_goods_requirements<military::unit_consumption_type::reinforcement>(state, nation, ship, accumulate_consumption);
-		}
-	});
-	// Calculate the total expected price per nation, when taking into account demand weights in their controlled states.
-	// We need to calculate this to be a modifier on demand later
-	state.world.execute_serial_over_market([&](auto markets) {
-		auto states = state.world.market_get_zone_from_local_market(markets);
-		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
-		auto nations_valid = ve::apply([&](dcon::nation_id nation) {
-			return state.world.nation_is_valid(nation);
-		}, controllers);
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			auto nations_demand = demand_buffer_get(controllers, com_id);
-			auto base_com_id = economy::unit_commodity_get_base_commodity(state, com_id);
-			auto expected_stockpile_price = get_estimated_state_stockpile_purchase_price<price_estimation::theoretical_max>(state, markets, base_com_id, nations_demand);
-			ve::apply([&](float expected_price, dcon::nation_id nation, bool valid) {
-				if (valid) {
-					expected_total_price.set(nation, expected_total_price.get(nation) + expected_price);
-				}
-			}, expected_stockpile_price, controllers, nations_valid);
-		});
-	});
-	// Calculate the actual amount of demand to apply on each market, depending on the nation budget and how much we are expected to be able to afford
-	state.world.execute_serial_over_market([&](auto markets) {
-		auto states = state.world.market_get_zone_from_local_market(markets);
-		auto controllers = state.world.state_instance_get_nation_from_state_control(states);
-		auto controllers_valid = ve::apply([&](dcon::nation_id nation) {
-			return state.world.nation_is_valid(nation);
-		}, controllers);
-		auto total_expected_price = expected_total_price.get(controllers);
-		auto nation_budget = current_budget.get(controllers);
-		auto can_afford_mult = ve::select(total_expected_price == 0, max_navy_required_spend, ve::min(nation_budget / total_expected_price, max_navy_required_spend));
-		state.world.for_each_unit_supply_and_build_commodity([&](dcon::unit_supply_and_build_commodity_id com_id) {
-			dcon::commodity_id base_commodity = economy::unit_commodity_get_base_commodity(state, com_id);
-			auto percentage_weight = state.world.market_get_government_stockpile_demand_weights(markets, base_commodity);
-			auto total_demand = demand_buffer_get(controllers, com_id);
-			auto can_purchase = total_demand * percentage_weight * can_afford_mult;
-			state.world.market_set_navy_demand(markets, base_commodity, ve::select(controllers_valid, can_purchase, 0.0f));
-		});
-	});
-}
-
 void add_total_govt_stockpile(sys::state& state, dcon::nation_id controller, dcon::commodity_id commodity, float amount) {
 	float current_national = state.world.nation_get_total_stockpiles(controller, commodity);
 	state.world.nation_set_total_stockpiles(controller, commodity, current_national + amount);
@@ -2195,34 +2349,8 @@ spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float bas
 
 	assert(std::isfinite(total) && total >= 0.0f);
 
-	float military_total = 0.f;
 	uint32_t total_commodities = state.world.commodity_size();
 
-	float construction_budget =
-		std::max(
-			0.f,
-			float(state.world.nation_get_construction_spending(n))
-			/ 100.0f
-			* base_budget
-		);
-	float land_budget = std::max(
-			0.f,
-			float(state.world.nation_get_land_spending(n))
-			/ 100.0f
-			* base_budget
-	);
-	float navy_budget = std::max(
-			0.f,
-			float(state.world.nation_get_naval_spending(n))
-			/ 100.0f
-			* base_budget
-	);
-	float stockpile_budget = std::max(
-			0.f,
-			float(state.world.nation_get_stockpile_spending(n))
-			/ 100.0f
-			* base_budget
-	);
 
 	float o_spending = float(state.world.nation_get_overseas_spending(n)) / 100.f;
 
@@ -2242,8 +2370,6 @@ spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float bas
 			total_stockpiling_costs += state.world.market_get_government_stockpile_demand(local_market, cid) * state.world.market_get_price(local_market, cid);
 		}
 	});
-	//costs.construction = std::min(construction_budget, total_construction_costs);
-	//total += (std::min(land_budget, total_army_costs) + std::min(navy_budget, total_navy_costs) + costs.construction + std::min(stockpile_budget, total_stockpiling_costs));
 	costs.construction = total_construction_costs;
 	total += (total_army_costs + total_navy_costs + costs.construction + total_stockpiling_costs);
 
@@ -2276,48 +2402,14 @@ spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float bas
 		total += base_budget * float(state.world.nation_get_domestic_investment_spending(n)) / 100.f;
 	}
 
-	auto const m_spending = float(state.world.nation_get_military_spending(n)) / 100.f;
-
 	auto const p_level = std::max(0.f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::pension_level));
 	auto const unemp_level = std::max(0.f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::unemployment_benefit));
 
 	if(p_level + unemp_level > 0.f) {
 		total += base_budget * float(state.world.nation_get_social_spending(n)) / 100.0f;
 	}
-
+	total += economy::national_budget::estimate_military_pay_spending_before_refund(state, n);
 	total += economy::national_budget::estimate_education_spending_before_refund(state, n);
-
-	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
-		auto local_state = state.world.state_ownership_get_state(soid);
-		auto market = state.world.state_instance_get_market_from_local_market(local_state);
-
-		state.world.for_each_pop_type([&](dcon::pop_type_id pt) {
-			auto key = demographics::to_key(state, pt);
-			auto adj_pop_of_type =
-				state.world.state_instance_get_demographics(local_state, key)
-				/ state.defines.alice_needs_scaling_factor;
-
-			if(adj_pop_of_type <= 0)
-				return;
-
-			auto ln_type = culture::income_type(state.world.pop_type_get_life_needs_income_type(pt));
-			if(ln_type == culture::income_type::military) {
-				total += m_spending * adj_pop_of_type * state.world.market_get_life_needs_costs(market, pt) * payouts_spending_multiplier;
-			}
-
-			auto en_type = culture::income_type(state.world.pop_type_get_everyday_needs_income_type(pt));
-			if(en_type == culture::income_type::military) {
-				total += m_spending * adj_pop_of_type * state.world.market_get_everyday_needs_costs(market, pt) * payouts_spending_multiplier;
-			}
-
-			auto lx_type = culture::income_type(state.world.pop_type_get_luxury_needs_income_type(pt));
-			if(lx_type == culture::income_type::military) {
-				total += m_spending * adj_pop_of_type * state.world.market_get_luxury_needs_costs(market, pt) * payouts_spending_multiplier;
-			}
-
-			assert(std::isfinite(total) && total >= 0.0f);
-		});
-	});
 
 	total += state.world.nation_get_subsidy_token_total(n) == 0.f ? 0.f : base_budget * float(state.world.nation_get_subsidies_spending(n)) / 100.f;
 
@@ -3097,7 +3189,8 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 	/* initialization parallel block */
 
 	concurrency::parallel_for(0, 10, [&](int32_t index) {
-		switch(index) {
+		switch(index)
+		{
 		case 0:
 			populate_navy_consumption(state);
 			break;
@@ -3905,7 +3998,8 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			break;
 		}
 	});
-
+	// apply employment for military
+	populate_military_employment(state);
 	// rgo/factories/artisans consumption
 	update_production_consumption(state);
 

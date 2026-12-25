@@ -6,6 +6,7 @@
 #include "construction.hpp"
 #include "demographics.hpp"
 #include "economy_constants.hpp"
+#include "economy_stats.hpp"
 
 namespace economy {
 
@@ -13,6 +14,29 @@ namespace national_budget {
 
 float inline budget_ratio(float budget, float priority) {
 	return budget * priority;
+}
+float estimate_military_pay_spending_after_refund(sys::state const& state, dcon::nation_id n) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(n, [&](dcon::province_ownership_id ownership) {
+		auto province = state.world.province_ownership_get_province(ownership);
+		total += state.world.province_get_unqualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::no_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::no_education);
+		total += state.world.province_get_qualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::basic_military_education);
+		total += state.world.province_get_unqualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::basic_military_education);
+		total += state.world.province_get_qualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::high_military_education);
+	});
+	return total;
+}
+
+float estimate_military_pay_spending_before_refund(sys::state const& state, dcon::nation_id n) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(n, [&](dcon::province_ownership_id ownership) {
+		auto province = state.world.province_ownership_get_province(ownership);
+		total += state.world.province_get_unqualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::no_education);
+		total += state.world.province_get_qualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education);
+		total += state.world.province_get_unqualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education);
+		total += state.world.province_get_qualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education);
+	});
+	return total;
 }
 
 float estimate_education_spending_before_refund(sys::state const& state, dcon::nation_id n) {
@@ -125,7 +149,9 @@ budget_spending_details estimate_budget_detailed(sys::state& state, dcon::nation
 	if(p_level + unemp_level == 0.f) {
 		social_budget = 0.f;
 	}
-	auto military_budget = estimate_pop_payouts_by_income_type(state, n, culture::income_type::military) * priority.military_wages;
+	auto military_budget = budget_ratio(available_funds, priority.military_wages);
+	auto military_spending_after_refund = estimate_military_pay_spending_after_refund(state, n);
+
 	auto domestic_investment = budget_ratio(available_funds, priority.domestic_investments);
 
 	auto education_budget_before_refund = budget_ratio(available_funds, priority.education_wages);;
@@ -177,7 +203,7 @@ budget_spending_details estimate_budget_detailed(sys::state& state, dcon::nation
 	result.social.dedicated_budget = social_budget;
 	result.social.priority = priority.social;
 
-	result.military_wages.actual_spending = military_budget * scale;
+	result.military_wages.actual_spending = military_spending_after_refund * scale;
 	result.military_wages.dedicated_budget = military_budget;
 	result.military_wages.priority = priority.military_wages;
 

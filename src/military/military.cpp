@@ -174,6 +174,65 @@ constexpr inline float land_str_dam_scaler = 600.0f; // 600.0 will match same st
 constexpr inline float naval_org_dam_scaler = 100.0f;// 100.0 will match same org damage as base vic2
 // Naval strength damage is already accurate without any additional scaler
 
+float get_hired_unqualified_soldiers(const sys::state& state, dcon::province_id prov) {
+	return state.world.province_get_unqualified_soldier_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::no_education);
+}
+float get_hired_qualified_soldiers(const sys::state& state, dcon::province_id prov) {
+	return state.world.province_get_qualified_soldier_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::basic_military_education);
+}
+float get_hired_unqualified_officers(const sys::state& state, dcon::province_id prov) {
+	return state.world.province_get_unqualified_officer_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::basic_military_education);
+}
+float get_hired_qualified_officers(const sys::state& state, dcon::province_id prov) {
+	return state.world.province_get_qualified_officer_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::high_military_education);
+}
+
+float get_hired_unqualified_soldiers(const sys::state& state, dcon::nation_id nation) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(nation, [&](dcon::province_ownership_id ow) {
+		auto prov = state.world.province_ownership_get_province(ow);
+		total += get_hired_unqualified_soldiers(state, prov);
+	});
+	return total;
+}
+float get_hired_qualified_soldiers(const sys::state& state, dcon::nation_id nation) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(nation, [&](dcon::province_ownership_id ow) {
+		auto prov = state.world.province_ownership_get_province(ow);
+		total += get_hired_qualified_soldiers(state, prov);
+	});
+	return total;
+}
+float get_hired_unqualified_officers(const sys::state& state, dcon::nation_id nation) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(nation, [&](dcon::province_ownership_id ow) {
+		auto prov = state.world.province_ownership_get_province(ow);
+		total += get_hired_unqualified_officers(state, prov);
+	});
+	return total;
+}
+float get_hired_qualified_officers(const sys::state& state, dcon::nation_id nation) {
+	float total = 0.0f;
+	state.world.nation_for_each_province_ownership(nation, [&](dcon::province_ownership_id ow) {
+		auto prov = state.world.province_ownership_get_province(ow);
+		total += get_hired_qualified_officers(state, prov);
+	});
+	return total;
+}
+
+float get_hired_unqualified_soldiers_salaries(const sys::state& state, dcon::province_id prov) {
+	return get_hired_unqualified_soldiers(state, prov) * state.world.province_get_labor_price(prov, economy::labor::no_education);
+}
+float get_hired_qualified_soldiers_salaries(const sys::state& state, dcon::province_id prov) {
+	return get_hired_qualified_soldiers(state, prov) * state.world.province_get_labor_price(prov, economy::labor::basic_military_education);
+}
+float get_hired_unqualified_officers_salaries(const sys::state& state, dcon::province_id prov) {
+	return get_hired_unqualified_officers(state, prov) * state.world.province_get_labor_price(prov, economy::labor::basic_military_education);
+}
+float get_hired_qualified_officers_salaries(const sys::state& state, dcon::province_id prov) {
+	return get_hired_qualified_officers(state, prov) * state.world.province_get_labor_price(prov, economy::labor::high_military_education);
+}
+
 int32_t total_regiments(sys::state& state, dcon::nation_id n) {
 	return state.world.nation_get_active_regiments(n);
 }

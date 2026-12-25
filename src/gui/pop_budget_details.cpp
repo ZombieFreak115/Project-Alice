@@ -517,8 +517,8 @@ void pop_budget_details_main_rgo_value_t::on_update(sys::state& state) noexcept 
 void pop_budget_details_main_nation_value_t::on_update(sys::state& state) noexcept {
 	pop_budget_details_main_t& main = *((pop_budget_details_main_t*)(parent)); 
 // BEGIN main::nation_value::update
-	auto data = economy::pops::estimate_income_from_nation(state, main.for_pop);
-	set_text(state, text::format_money(data.investment + data.military));
+	// TODO: remove this ui element as it is redundant now
+	set_text(state, text::format_money(0.0f));
 // END
 }
 void pop_budget_details_main_trade_value_t::on_update(sys::state& state) noexcept {

@@ -294,6 +294,20 @@ bool can_pop_form_regiment(sys::state& state, dcon::pop_id pop, float divisor);
 
 int32_t total_regiments(sys::state& state, dcon::nation_id n);
 int32_t total_ships(sys::state& state, dcon::nation_id n);
+float get_hired_unqualified_soldiers(const sys::state& state, dcon::province_id prov);
+float get_hired_qualified_soldiers(const sys::state& state, dcon::province_id prov);
+float get_hired_unqualified_officers(const sys::state& state, dcon::province_id prov);
+float get_hired_qualified_officers(const sys::state& state, dcon::province_id prov);
+
+float get_hired_unqualified_soldiers(const sys::state& state, dcon::nation_id nation);
+float get_hired_qualified_soldiers(const sys::state& state, dcon::nation_id nation);
+float get_hired_unqualified_officers(const sys::state& state, dcon::nation_id nation);
+float get_hired_qualified_officers(const sys::state& state, dcon::nation_id nation);
+
+float get_hired_unqualified_soldiers_salaries(const sys::state& state, dcon::province_id prov);
+float get_hired_qualified_soldiers_salaries(const sys::state& state, dcon::province_id prov);
+float get_hired_unqualified_officers_salaries(const sys::state& state, dcon::province_id prov);
+float get_hired_qualified_officers_salaries(const sys::state& state, dcon::province_id prov);
 
 dcon::regiment_id create_new_regiment(sys::state& state, dcon::nation_id n, dcon::unit_type_id t);
 dcon::ship_id create_new_ship(sys::state& state, dcon::nation_id n, dcon::unit_type_id t);
