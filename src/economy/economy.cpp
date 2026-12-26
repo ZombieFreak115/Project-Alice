@@ -611,13 +611,10 @@ constexpr float hiring_weight_change_rate = 0.1f;
 
 template<int32_t labor_type, typename nation_float_getter, typename nation_float_setter>
 void update_government_military_hiring_weights(sys::state& state, nation_float_getter&& total_weight_buf_get, nation_float_setter&& total_weight_buf_set) {
-	// Since nations can only currently hire no education, basic military education and high military education pops directly we map it to the fields like so
+	// Since nations can only currently basic military education and high military education pops directly we map it to the fields like so
 	// If a nation can eventually hire all different types of labor directly, then these dcon fields should be turned into an full array indexed by labor...
 	auto hire_weight_get = [&](auto provinces) {
-		if constexpr(labor_type == labor::no_education) {
-			return state.world.province_get_no_education_nation_hire_weight(provinces);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
+		if constexpr(labor_type == labor::basic_military_education) {
 			return state.world.province_get_basic_military_education_nation_hire_weight(provinces);
 		}
 		else if constexpr(labor_type == labor::high_military_education) {
@@ -628,10 +625,7 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		}
 	};
 	auto hire_weight_set = [&](auto provinces, auto val) {
-		if constexpr(labor_type == labor::no_education) {
-			state.world.province_set_no_education_nation_hire_weight(provinces, val);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
+		if constexpr(labor_type == labor::basic_military_education) {
 			state.world.province_set_basic_military_education_nation_hire_weight(provinces, val);
 		}
 		else if constexpr(labor_type == labor::high_military_education) {
@@ -641,40 +635,9 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 			static_assert(false, "Unknown labor_type");
 		}
 	};
-	auto avg_labor_price_get = [&](auto nations) {
-		if constexpr(labor_type == labor::no_education) {
-			return state.world.nation_get_no_education_avg_labor_cost(nations);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
-			return state.world.nation_get_basic_military_education_avg_labor_cost(nations);
-		}
-		else if constexpr(labor_type == labor::high_military_education) {
-			return state.world.nation_get_high_military_education_avg_labor_cost(nations);
-		}
-		else {
-			static_assert(false, "Unknown labor_type");
-		}
-	};
-	auto avg_labor_price_set = [&](auto nations, auto val) {
-		if constexpr(labor_type == labor::no_education) {
-			state.world.nation_set_no_education_avg_labor_cost(nations, val);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
-			state.world.nation_set_basic_military_education_avg_labor_cost(nations, val);
-		}
-		else if constexpr(labor_type == labor::high_military_education) {
-			state.world.nation_set_high_military_education_avg_labor_cost(nations, val);
-		}
-		else {
-			static_assert(false, "Unknown labor_type");
-		}
-	};
 
 	auto raw_hire_weight_get = [&](auto provs) {
-		if constexpr(labor_type == labor::no_education) {
-			return state.world.province_get_no_education_raw_hire_weight(provs);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
+		if constexpr(labor_type == labor::basic_military_education) {
 			return state.world.province_get_basic_military_education_raw_hire_weight(provs);
 		}
 		else if constexpr(labor_type == labor::high_military_education) {
@@ -685,10 +648,7 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		}
 	};
 	auto raw_hire_weight_set = [&](auto provs, auto val) {
-		if constexpr(labor_type == labor::no_education) {
-			state.world.province_set_no_education_raw_hire_weight(provs, val);
-		}
-		else if constexpr(labor_type == labor::basic_military_education) {
+		if constexpr(labor_type == labor::basic_military_education) {
 			state.world.province_set_basic_military_education_raw_hire_weight(provs, val);
 		}
 		else if constexpr(labor_type == labor::high_military_education) {
@@ -702,7 +662,6 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 	// reset buffer
 	state.world.execute_serial_over_nation([&](auto nations) {
 		total_weight_buf_set(nations, ve::fp_vector{ 0.0f });
-		avg_labor_price_set(nations, ve::fp_vector{ 0.0f });
 	});
 
 	// First, set the "raw" weight per prov
@@ -717,17 +676,14 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		raw_weight = raw_weight * hiring_weight_change_rate + last_raw_weight * (1.0f - hiring_weight_change_rate);
 		raw_hire_weight_set(provinces, raw_weight);
 		// Then, add them into a per-nation buffer
-		auto nation_total_weights = total_weight_buf_get(owners);
-		auto new_nation_total_weights = nation_total_weights + raw_weight;
-		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_weight) {
+		ve::apply([&](dcon::nation_id nation, bool is_valid, float additional_weight) {
 			if (is_valid) {
-				total_weight_buf_set(nation, new_weight);
+				total_weight_buf_set(nation, total_weight_buf_get(nation) + additional_weight);
 			}
-		}, owners, owners_valid, new_nation_total_weights);
+		}, owners, owners_valid, raw_weight);
 	});
 
 	// Lastly, set percentage weights, so that a nations' controlled provinces' weights all add up to 1.0f.
-	// Also compute and add up the avg labor price for the nation if it were to use these weights to hire
 	province::ve_for_each_land_province(state, [&](auto provinces) {
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
 		auto owners_valid = (owners != dcon::nation_id{ } && nations::exists(state, owners));
@@ -741,17 +697,11 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		auto equally_split_demand = 1.0f / state_count;
 		auto percentage_weight = ve::select(owner_has_weight, raw_weight / total_nation_weights, equally_split_demand);
 		percentage_weight = ve::select(owners_valid, percentage_weight, 0.0f);
+
+		ve::apply([&](float percentage) {
+			assert(std::isfinite(percentage) && percentage <= 1.0f);
+		}, percentage_weight);
 		hire_weight_set(provinces, percentage_weight);
-		// add up the avg price for this labor type for the nation
-		auto labor_price = state.world.province_get_labor_price(provinces, labor_type) + price_properties::labor::min;
-		auto price_to_add = labor_price * percentage_weight;
-		auto current_avg_price = avg_labor_price_get(owners);
-		auto new_avg_price = current_avg_price + price_to_add;
-		ve::apply([&](dcon::nation_id nation, bool is_valid, float new_price) {
-			if (is_valid) {
-				avg_labor_price_set(nation, new_price);
-			}
-		}, owners, owners_valid, new_avg_price);
 	});
 }
 
@@ -1112,10 +1062,12 @@ total_stockpile_spendings_by_commodity estimate_total_stockpile_spendings_by_com
 	};
 	return result;
 }
+constexpr float military_hiring_speed_mul = 0.01f;
+constexpr float military_hiring_speed_base = 10.0f;
 void populate_military_employment(sys::state& state) {
 
-	auto expected_unqualified_soldier_target_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
-	auto expected_unqualified_soldier_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_1(nations, val); };
+	auto available_budget_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
+	auto available_budget_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_1(nations, val); };
 
 	auto expected_qualified_soldier_target_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
 	auto expected_qualified_soldier_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_2(nations, val); };
@@ -1128,101 +1080,71 @@ void populate_military_employment(sys::state& state) {
 
 	float officer_ratio = 0.01f; // TODO: set this in unit definition file and sum up an avg of all nation-owned units here
 	float soldier_ratio = 0.99f;
+	// We are willing to spend 5x the wage per officer than per soldier. If it's more than that soldiers start replacing officers
+	float officer_budget_weight = officer_ratio * 5.0f;
+	float soldier_budget_weight = soldier_ratio;
+	float total_budget_weight = officer_budget_weight + soldier_budget_weight;
+	officer_budget_weight /= total_budget_weight;
+	soldier_budget_weight /= total_budget_weight;
 
 	state.world.execute_serial_over_nation([&](auto nations) {
 		auto base_budget = state.world.nation_get_last_base_budget(nations);
 		auto mil_priority = ve::to_float(state.world.nation_get_military_spending(nations)) / 100.f;
-		auto military_budget = ve::max(ve::fp_vector{0.0f}, base_budget * mil_priority);
-		// Add 1 as the setting may be zero
-		// When army quality setting is at zero, both unqualified and qualified military personnel have equal weights
-		// and only their relative wage matters, ie if unqualified has a wage of 1 and qualified a wage of 10, then
-		// unqualified would get a final weight of 9, vs qualified weight of 1.
-		auto army_quality_setting = ve::to_float( state.world.nation_get_army_quality_setting(nations) + 1);
-
-		float unqualified_weight = 1.0f;
-		auto qualified_weight = army_quality_setting;
-
-		auto avg_no_edu_labor_price = state.world.nation_get_no_education_avg_labor_cost(nations);
-		auto avg_basic_mil_edu_labor_price = state.world.nation_get_basic_military_education_avg_labor_cost(nations);
-		auto avg_high_mil_edu_labor_price = state.world.nation_get_high_military_education_avg_labor_cost(nations);
-
-		// Compute national weight depending on the army quality setting and the hiring price
-		auto qualified_soldier_weight = qualified_weight * soldier_ratio / avg_basic_mil_edu_labor_price;
-		auto unqualified_soldier_weight = unqualified_weight * soldier_ratio / avg_no_edu_labor_price ;
-		auto qualified_officer_weight =  qualified_weight * officer_ratio / avg_high_mil_edu_labor_price;
-		auto unqualified_officer_weight = unqualified_weight * officer_ratio / avg_basic_mil_edu_labor_price;
-
-		auto total_weight = qualified_soldier_weight + unqualified_soldier_weight + qualified_officer_weight + unqualified_officer_weight;
-		// get percentage weight
-		qualified_soldier_weight = qualified_soldier_weight / total_weight;
-		unqualified_soldier_weight = unqualified_soldier_weight / total_weight;
-		qualified_officer_weight = qualified_officer_weight / total_weight;
-		unqualified_officer_weight = unqualified_officer_weight / total_weight;
-
-		// calc national budget for each
-		auto qualified_soldier_budget = qualified_soldier_weight * military_budget;
-		auto unqualified_soldier_budget = unqualified_soldier_weight *  military_budget;
-		auto qualified_officer_budget = qualified_officer_weight * military_budget;
-		auto unqualified_officer_budget = unqualified_officer_weight * military_budget;
-
-		// calc national targets, to be applied on province level later
-		auto qualified_soldier_target = qualified_soldier_budget / avg_basic_mil_edu_labor_price;
-		auto unqualified_soldier_target = unqualified_soldier_budget / avg_no_edu_labor_price;
-		auto qualified_officer_target = qualified_officer_budget / avg_high_mil_edu_labor_price;
-		auto unqualified_officer_target = unqualified_officer_budget / avg_basic_mil_edu_labor_price;
-
-		expected_qualified_soldier_target_set(nations, qualified_soldier_target);
-		expected_unqualified_soldier_target_set(nations, unqualified_soldier_target);
-		expected_qualified_officer_target_set(nations, qualified_officer_target);
-		expected_unqualified_officer_target_set(nations, unqualified_officer_target);
+		auto spending_scale = state.world.nation_get_spending_level(nations);
+		auto military_budget = ve::max(ve::fp_vector{0.0f}, base_budget * mil_priority * spending_scale);
+		available_budget_set(nations, military_budget);
 	});
 	province::ve_for_each_land_province(state, [&](auto provinces) {
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
 		auto controllers = state.world.province_get_nation_from_province_control(provinces);
 		auto owners_valid = owners != dcon::nation_id{};
 		auto is_occupied = (owners != controllers);
-		auto no_edu_hire_weight = state.world.province_get_no_education_nation_hire_weight(provinces);
 		auto basic_mil_edu_hire_weight = state.world.province_get_basic_military_education_nation_hire_weight(provinces);
 		auto high_mil_edu_hire_weight = state.world.province_get_high_military_education_nation_hire_weight(provinces);
 
-		auto max_unqualified_soldiers = state.world.province_get_max_unqualified_soldier_employment(provinces);
-		auto max_qualified_soldiers = state.world.province_get_max_qualified_soldier_employment(provinces);
-		auto max_unqualified_officers = state.world.province_get_max_unqualified_officer_employment(provinces);
-		auto max_qualified_officers = state.world.province_get_max_qualified_officer_employment(provinces);
+		auto budget_available = available_budget_get(owners);
+
+		auto max_soldier_target = state.world.province_get_max_soldier_employment(provinces);
+		auto max_officer_target = state.world.province_get_max_officer_employment(provinces);
+
+		auto soldier_wage = state.world.province_get_labor_price(provinces, labor::basic_military_education);
+		auto officer_wage = state.world.province_get_labor_price(provinces, labor::high_military_education);
 		// If the province is occupied, then clamp it to the max employment amount. This amount is set when an occupation is done
 		// So that the amount of soldiers employed is kept (but cannot go above) the employed amount at the time of the occupation
 		// The max employment amount shall decrease when a regiment connected to said province takes pop damage
-		auto unqualified_soldier_local_target = no_edu_hire_weight * expected_unqualified_soldier_target_get(owners);
-		unqualified_soldier_local_target = ve::select(is_occupied, ve::max(unqualified_soldier_local_target, max_unqualified_soldiers), unqualified_soldier_local_target);
-		auto qualified_soldier_local_target = basic_mil_edu_hire_weight * expected_qualified_soldier_target_get(owners);
-		qualified_soldier_local_target = ve::select(is_occupied, ve::max(qualified_soldier_local_target, max_qualified_soldiers), qualified_soldier_local_target);
+		auto soldier_local_target = basic_mil_edu_hire_weight * budget_available * soldier_budget_weight / soldier_wage;
+		soldier_local_target = ve::select(is_occupied, ve::min(soldier_local_target, max_soldier_target), soldier_local_target);
 
-		auto unqualified_officer_local_target = basic_mil_edu_hire_weight * expected_unqualified_officer_target_get(owners);
-		unqualified_officer_local_target = ve::select(is_occupied, ve::max(unqualified_officer_local_target, max_unqualified_officers), unqualified_officer_local_target);
-		auto qualified_officer_local_target = high_mil_edu_hire_weight * expected_qualified_officer_target_get(owners);
-		qualified_officer_local_target = ve::select(is_occupied, ve::max(qualified_officer_local_target, max_qualified_officers), qualified_officer_local_target);
+		auto officer_local_target = high_mil_edu_hire_weight * budget_available * officer_budget_weight / officer_wage;
+		officer_local_target = ve::select(is_occupied, ve::min(officer_local_target, max_officer_target), officer_local_target);
 
+		auto soldier_old_target = state.world.province_get_soldier_employment_target(provinces);
+		auto officer_old_target = state.world.province_get_officer_employment_target(provinces);
+
+		auto soldier_emp_change = gradient_to_employment_change(ve::fp_vector{ 1.0f}, soldier_wage, soldier_old_target, state.world.province_get_labor_actual_probability_to_buy(provinces, labor::basic_military_education));
+		auto officer_emp_change = gradient_to_employment_change(ve::fp_vector{ 1.0f}, officer_wage, officer_old_target, state.world.province_get_labor_actual_probability_to_buy(provinces, labor::high_military_education));
+		// Shift target gradually upwards, or instantly downwards if we don't have the budget
+		auto soldier_new_target = ve::min(soldier_local_target, soldier_old_target + soldier_emp_change);
+		auto officer_new_target = ve::min(officer_local_target, officer_old_target + officer_emp_change);
 		// Sanity check for invalid (uncolonized) provinces
 
-		unqualified_soldier_local_target = ve::select(owners_valid, unqualified_soldier_local_target, 0.0f);
-		qualified_soldier_local_target = ve::select(owners_valid, qualified_soldier_local_target, 0.0f);
-		unqualified_officer_local_target = ve::select(owners_valid, unqualified_officer_local_target, 0.0f);
-		qualified_officer_local_target = ve::select(owners_valid, qualified_officer_local_target, 0.0f);
+		soldier_new_target = ve::select(owners_valid, soldier_new_target, 0.0f);
+		officer_new_target = ve::select(owners_valid, officer_new_target, 0.0f);
 
 		// Store the values and add the demand
-		state.world.province_set_unqualified_soldier_employment_target(provinces, unqualified_soldier_local_target);
-		state.world.province_set_qualified_soldier_employment_target(provinces, qualified_soldier_local_target);
-		state.world.province_set_unqualified_officer_employment_target(provinces, unqualified_officer_local_target);
-		state.world.province_set_qualified_officer_employment_target(provinces, qualified_officer_local_target);
+		state.world.province_set_soldier_employment_target(provinces, soldier_new_target);
+		state.world.province_set_officer_employment_target(provinces, officer_new_target);
 
-		auto cur_no_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::no_education);
-		state.world.province_set_labor_demand(provinces, labor::no_education, cur_no_edu_labor_demand + unqualified_soldier_local_target);
+		ve::apply([&](float soldier_target, float officer_target) {
+			assert(std::isfinite(soldier_target));
+			assert(std::isfinite(officer_target));
+		}, soldier_new_target, officer_new_target);
 
 		auto cur_mil_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::basic_military_education);
-		state.world.province_set_labor_demand(provinces, labor::basic_military_education, cur_mil_edu_labor_demand +  qualified_soldier_local_target + unqualified_officer_local_target);
+		state.world.province_set_labor_demand(provinces, labor::basic_military_education, cur_mil_edu_labor_demand + soldier_new_target);
 
 		auto cur_high_mil_edu_labor_demand = state.world.province_get_labor_demand(provinces, labor::high_military_education);
-		state.world.province_set_labor_demand(provinces, labor::high_military_education, cur_mil_edu_labor_demand + qualified_officer_local_target);
+		state.world.province_set_labor_demand(provinces, labor::high_military_education, cur_high_mil_edu_labor_demand + officer_new_target);
 	});
 
 }
@@ -1967,16 +1889,11 @@ void initialize(sys::state& state) {
 	{
 		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
 		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
-		update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+		update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
 	}
 	{
 		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
 		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
-		update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
-	}
-	{
-		auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
-		auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
 		update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
 	}
 
@@ -3164,16 +3081,11 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 		[&]() {
 			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
 			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
-			update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
 		},
 		[&]() {
 			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
 			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
-			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
-		},
-		[&]() {
-			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
-			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
 			update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
 		},
 		[&]() {
@@ -3998,8 +3910,6 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			break;
 		}
 	});
-	// apply employment for military
-	populate_military_employment(state);
 	// rgo/factories/artisans consumption
 	update_production_consumption(state);
 
@@ -4247,6 +4157,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 
 	sanity_check(state);
 
+
 	set_profile_point(state, "national_consumption");
 
 	concurrency::parallel_invoke(
@@ -4255,6 +4166,10 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 		},
 		[&]() {
 			advanced_province_buildings::update_private_size(state);
+		},
+		[&]() {
+			// apply employment for military
+			populate_military_employment(state);
 		}
 	);
 
@@ -4712,6 +4627,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 		auto capital_market = state.world.state_instance_get_market_from_local_market(capital_state);
 
 		// refund national employment:
+		national_budget::refund_military_pay_demand(state, n);
 		refund_demand_administration(state, n);
 
 		/*
@@ -6332,16 +6248,11 @@ void regenerate_unsaved_values(sys::state& state) {
 		[&]() {
 			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
 			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_1(nations, val); };
-			update_government_military_hiring_weights<labor::no_education>(state, weight_buffer_get, weight_buffer_set);
+			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
 		},
 		[&]() {
 			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
 			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_2(nations, val); };
-			update_government_military_hiring_weights<labor::basic_military_education>(state, weight_buffer_get, weight_buffer_set);
-		},
-		[&]() {
-			auto weight_buffer_get = [&](auto nations) { return state.world.nation_get_float_buffer_3(nations); };
-			auto weight_buffer_set = [&](auto nations, auto val) { state.world.nation_set_float_buffer_3(nations, val); };
 			update_government_military_hiring_weights<labor::high_military_education>(state, weight_buffer_get, weight_buffer_set);
 		},
 		[&]() {

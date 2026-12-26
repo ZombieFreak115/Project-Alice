@@ -1990,10 +1990,6 @@ object {
 		type{ vector_pool{200}{nation_id} }
 		tag{ save }
 	}
-	property {
-        name{ no_education_nation_hire_weight }
-        type{ float }
-    }
     property {
         name{ basic_military_education_nation_hire_weight }
         type{ float }
@@ -2001,11 +1997,6 @@ object {
     property {
         name{ high_military_education_nation_hire_weight }
         type{ float }
-    }
-    property {
-        name{ no_education_raw_hire_weight }
-        type{ float }
-        tag { save }
     }
     property {
         name{ basic_military_education_raw_hire_weight }
@@ -2018,42 +2009,27 @@ object {
         tag { save }
     }
     property {
-        name{ unqualified_soldier_employment_target }
+        name{ soldier_employment_target }
         type{ float }
         tag { save }
     }
     property {
-        name{ qualified_soldier_employment_target }
+        name{ officer_employment_target }
         type{ float }
         tag { save }
     }
     property {
-        name{ unqualified_officer_employment_target }
+        name{ max_mobilization_employment }
         type{ float }
         tag { save }
     }
     property {
-        name{ qualified_officer_employment_target }
+        name{ max_soldier_employment }
         type{ float }
         tag { save }
     }
     property {
-        name{ max_unqualified_soldier_employment }
-        type{ float }
-        tag { save }
-    }
-    property {
-        name{ max_qualified_soldier_employment }
-        type{ float }
-        tag { save }
-    }
-    property {
-        name{ max_unqualified_officer_employment }
-        type{ float }
-        tag { save }
-    }
-    property {
-        name{ max_qualified_officer_employment }
+        name{ max_officer_employment }
         type{ float }
         tag { save }
     }
@@ -4878,18 +4854,6 @@ object {
 		type{ bitfield }
 		tag{ save }
 	}
-	property {
-        name{ no_education_avg_labor_cost }
-        type{ float }
-    }
-    property {
-        name{ basic_military_education_avg_labor_cost }
-        type{ float }
-    }
-     property {
-        name{ high_military_education_avg_labor_cost }
-        type{ float }
-    }
 	property {
 		name{ is_at_war_with }
 		type{ array{nation_id}{bitfield} }

@@ -1082,10 +1082,8 @@ void  budgetwindow_main_espenses_table_t::update(sys::state& state, layout_windo
 		state.world.nation_for_each_province_ownership_as_nation(state.local_player_nation, [&](auto poid) {
 			auto pid = state.world.province_ownership_get_province(poid);
 			auto total_payments =
-				 military::get_hired_unqualified_soldiers_salaries(state, pid) +
-				 military::get_hired_qualified_soldiers_salaries(state, pid) +
-				 military::get_hired_unqualified_officers_salaries(state, pid) +
-				 military::get_hired_qualified_officers_salaries(state, pid);
+				 military::get_hired_soldiers_salaries(state, pid) +
+				 military::get_hired_officers_salaries(state, pid);
 
 			if(total_payments > 0.0f) {
 				add_budget_row(text::produce_simple_string(state, state.world.province_get_name(pid)), total_payments);
@@ -3056,8 +3054,6 @@ void budgetwindow_section_header_expand_button_t::on_update(sys::state& state) n
 
 	auto n = state.local_player_nation;
 	auto spending_details = economy::national_budget::estimate_budget_detailed(state, n, economy::estimate_next_budget(state, n));
-	uint32_t total_armies = uint32_t(state.world.nation_get_army_control(state.local_player_nation).end() - state.world.nation_get_army_control(state.local_player_nation).begin());
-	uint32_t total_navies = uint32_t(state.world.nation_get_navy_control(state.local_player_nation).end() - state.world.nation_get_navy_control(state.local_player_nation).begin());
 
 	switch(section_header.section_type) {
 	case budget_categories::diplomatic_income: disabled = (spending_details.diplomacy.actual_spending <= 0); break;

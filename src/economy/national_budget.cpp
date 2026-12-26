@@ -19,10 +19,8 @@ float estimate_military_pay_spending_after_refund(sys::state const& state, dcon:
 	float total = 0.0f;
 	state.world.nation_for_each_province_ownership(n, [&](dcon::province_ownership_id ownership) {
 		auto province = state.world.province_ownership_get_province(ownership);
-		total += state.world.province_get_unqualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::no_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::no_education);
-		total += state.world.province_get_qualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::basic_military_education);
-		total += state.world.province_get_unqualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::basic_military_education);
-		total += state.world.province_get_qualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::high_military_education);
+		total += state.world.province_get_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::basic_military_education);
+		total += state.world.province_get_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education) * state.world.province_get_labor_actual_probability_to_buy(province, economy::labor::high_military_education);
 	});
 	return total;
 }
@@ -31,12 +29,29 @@ float estimate_military_pay_spending_before_refund(sys::state const& state, dcon
 	float total = 0.0f;
 	state.world.nation_for_each_province_ownership(n, [&](dcon::province_ownership_id ownership) {
 		auto province = state.world.province_ownership_get_province(ownership);
-		total += state.world.province_get_unqualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::no_education);
-		total += state.world.province_get_qualified_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education);
-		total += state.world.province_get_unqualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education);
-		total += state.world.province_get_qualified_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education);
+		total += state.world.province_get_soldier_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::basic_military_education);
+		total += state.world.province_get_officer_employment_target(province) * state.world.province_get_labor_price(province, economy::labor::high_military_education);
 	});
 	return total;
+}
+
+void refund_military_pay_demand(sys::state& state, dcon::nation_id nation) {
+	state.world.nation_for_each_province_ownership(nation, [&](auto ownership) {
+		auto prov = state.world.province_ownership_get_province(ownership);
+		auto soldier_wage = state.world.province_get_labor_price(prov, labor::basic_military_education);
+		auto officer_wage = state.world.province_get_labor_price(prov, labor::high_military_education);
+		auto soldier_demand = state.world.province_get_soldier_employment_target(prov);
+		auto officer_demand = state.world.province_get_officer_employment_target(prov);
+		auto soldier_satisfaction = state.world.province_get_labor_actual_probability_to_buy(prov, labor::basic_military_education);
+		auto officer_satisfaction = state.world.province_get_labor_actual_probability_to_buy(prov, labor::high_military_education);
+
+		auto refund =
+			(1.0f - soldier_satisfaction) * soldier_demand * soldier_wage +
+			(1.0f - officer_satisfaction) * officer_demand * officer_wage;
+		assert(std::isfinite(refund));
+		auto current_money = state.world.nation_get_treasury(nation);
+		state.world.nation_set_treasury(nation, current_money + refund);
+	});
 }
 
 float estimate_education_spending_before_refund(sys::state const& state, dcon::nation_id n) {

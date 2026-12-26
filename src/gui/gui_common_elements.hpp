@@ -666,7 +666,7 @@ public:
 class nation_mobilization_size_text : public standard_nation_text {
 public:
 	std::string get_text(sys::state& state, dcon::nation_id nation_id) noexcept override {
-		auto sum = int32_t(military::get_hired_unqualified_soldiers(state, nation_id) + military::get_hired_qualified_soldiers(state, nation_id) + military::get_hired_unqualified_officers(state, nation_id) + military::get_hired_qualified_officers(state, nation_id));
+		auto sum = int32_t(military::get_hired_soldiers(state, nation_id) + military::get_hired_officers(state, nation_id));
 		return text::prettify(sum);
 	}
 };
