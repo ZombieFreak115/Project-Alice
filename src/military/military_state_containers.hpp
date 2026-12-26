@@ -33,6 +33,9 @@ struct unit_definition : public sys::unit_variable_stats {
 	int32_t icon = 0;
 	int32_t naval_icon = 0;
 
+	float max_manpower_or_strength = 100.0f;
+	float officer_ratio = 0.01f;
+
 	dcon::text_key name;
 
 	bool is_land = true;
@@ -56,6 +59,8 @@ static_assert(sizeof(unit_definition) ==
 	+ sizeof(unit_definition::supply_consumption_score)
 	+ sizeof(unit_definition::icon)
 	+ sizeof(unit_definition::naval_icon)
+	+ sizeof(unit_definition::max_manpower_or_strength)
+	+ sizeof(unit_definition::officer_ratio)
 	+ sizeof(unit_definition::name)
 	+ sizeof(unit_definition::is_land)
 	+ sizeof(unit_definition::capital)

@@ -517,6 +517,7 @@ void unit_definition::finish(scenario_building_context& context) {
 	if(is_land) {
 		if(discipline_or_evasion <= 0.0f)
 			discipline_or_evasion = 1.0f;
+		max_manpower_or_strength *= 1000.0f; // is measured in thousands for land units
 	}
 }
 

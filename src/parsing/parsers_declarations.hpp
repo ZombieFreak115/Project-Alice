@@ -1699,6 +1699,22 @@ struct unit_definition : public military::unit_definition {
 			err.accumulated_errors += std::string(value) + " is not a valid land/naval type (" + err.file_name + " line " + std::to_string(line) + ")\n";
 		}
 	}
+
+	void max_strength(association_type, float value, error_handler& err, int32_t line, scenario_building_context& context) {
+		if (value <= 0.0f) {
+			err.accumulated_errors += "max_strength is 0 or negative (" + err.file_name + " line " + std::to_string(line) + ")\n";
+			return;
+		}
+		max_manpower_or_strength = value;
+	}
+	void officer(association_type, float value, error_handler& err, int32_t line, scenario_building_context& context) {
+		if (value > 1.0f || value < 0.0f) {
+			err.accumulated_errors += "officer_ratio is above 1 or negative (" + err.file_name + " line " + std::to_string(line) + ")\n";
+			return;
+		}
+		officer_ratio = value;
+	}
+
 	void finish(scenario_building_context&);
 };
 

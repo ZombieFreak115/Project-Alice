@@ -669,7 +669,7 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
 		auto owners_valid = (owners != dcon::nation_id{ } && nations::exists(state, owners));
 		auto sat_weight = state.world.province_get_labor_expected_probability_to_buy(provinces, labor_type);
-		auto price_weight = 1.0f / (state.world.province_get_labor_price(provinces, labor_type) + price_properties::labor::min);
+		auto price_weight = 1.0f / state.world.province_get_labor_price(provinces, labor_type);
 		auto supply_weight = state.world.province_get_labor_supply(provinces, labor_type);
 		auto raw_weight = ve::select(owners_valid, supply_weight * price_weight * sat_weight, 0.0f);
 		auto last_raw_weight = raw_hire_weight_get(provinces);
@@ -1062,42 +1062,68 @@ total_stockpile_spendings_by_commodity estimate_total_stockpile_spendings_by_com
 	};
 	return result;
 }
-constexpr float military_hiring_speed_mul = 0.01f;
-constexpr float military_hiring_speed_base = 10.0f;
+// The budget allocated to officers will be this multiplied with the officer ratio. So if officer ratio is 1%, then 5% of the military budget is allocated to hiring officers
+constexpr float officers_budget_weight_mult = 5.0f;
 void populate_military_employment(sys::state& state) {
 
 	auto available_budget_get = [&](auto nations) { return state.world.nation_get_float_buffer_1(nations); };
 	auto available_budget_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_1(nations, val); };
 
-	auto expected_qualified_soldier_target_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
-	auto expected_qualified_soldier_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_2(nations, val); };
+	auto soldiers_desired_in_units_get = [&](auto nations) { return state.world.nation_get_float_buffer_2(nations); };
+	auto soldiers_desired_in_units_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_2(nations, val); };
 
-	auto expected_unqualified_officer_target_get = [&](auto nations) {return state.world.nation_get_float_buffer_3(nations); };
-	auto expected_unqualified_officer_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_3(nations, val); };
+	auto officers_desired_in_units_get  = [&](auto nations) {return state.world.nation_get_float_buffer_3(nations); };
+	auto officers_desired_in_units_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_3(nations, val); };
 
-	auto expected_qualified_officer_target_get = [&](auto nations) {return state.world.nation_get_float_buffer_4(nations); };
-	auto expected_qualified_officer_target_set = [&](auto nations, auto val) {return state.world.nation_set_float_buffer_4(nations, val); };
-
-	float officer_ratio = 0.01f; // TODO: set this in unit definition file and sum up an avg of all nation-owned units here
-	float soldier_ratio = 0.99f;
-	// We are willing to spend 5x the wage per officer than per soldier. If it's more than that soldiers start replacing officers
-	float officer_budget_weight = officer_ratio * 5.0f;
-	float soldier_budget_weight = soldier_ratio;
-	float total_budget_weight = officer_budget_weight + soldier_budget_weight;
-	officer_budget_weight /= total_budget_weight;
-	soldier_budget_weight /= total_budget_weight;
-
+	// Reset buffers and cache military budget
 	state.world.execute_serial_over_nation([&](auto nations) {
 		auto base_budget = state.world.nation_get_last_base_budget(nations);
 		auto mil_priority = ve::to_float(state.world.nation_get_military_spending(nations)) / 100.f;
 		auto spending_scale = state.world.nation_get_spending_level(nations);
 		auto military_budget = ve::max(ve::fp_vector{0.0f}, base_budget * mil_priority * spending_scale);
 		available_budget_set(nations, military_budget);
+		soldiers_desired_in_units_set(nations, 0.0f);
+		officers_desired_in_units_set(nations, 0.0f);
 	});
-	province::ve_for_each_land_province(state, [&](auto provinces) {
+	// Cache total amount of desired officers/soldiers in units. This will be used to find a officer-to-soldier ratio which is applicable for each nation depending on their army makeup
+	state.world.execute_serial_over_regiment([&](auto regiments){
+		auto armies = state.world.regiment_get_army_from_army_membership(regiments);
+		auto controllers = state.world.army_get_controller_from_army_control(armies);
+		auto controllers_valid = (controllers != dcon::nation_id{});
+		auto unit_types = state.world.regiment_get_type(regiments);
+		auto max_strength = ve::apply([&](dcon::unit_type_id type) {
+			return bool(type) ? state.military_definitions.unit_base_definitions[type].max_manpower_or_strength : 0.0f;
+		}, unit_types);
+		auto officer_ratio = ve::apply([&](dcon::unit_type_id type) {
+			return bool(type) ? state.military_definitions.unit_base_definitions[type].officer_ratio : 0.0f;
+		}, unit_types);
+
+		auto desired_officers = max_strength * officer_ratio;
+		auto desired_soldiers = max_strength * (1.0f - officer_ratio);
+		ve::apply([&](dcon::nation_id nation, bool valid, float soldiers, float officers) {
+			if (valid){
+				soldiers_desired_in_units_set(nation, soldiers_desired_in_units_get(nation) + soldiers);
+				officers_desired_in_units_set(nation, officers_desired_in_units_get(nation) + officers);
+			}
+		}, controllers, controllers_valid, desired_soldiers, desired_officers);
+	});
+	// Compute employment targets
+	province::ve_parallel_for_each_land_province(state, [&](auto provinces) {
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
 		auto controllers = state.world.province_get_nation_from_province_control(provinces);
 		auto owners_valid = owners != dcon::nation_id{};
+		auto officers_desired_in_units = officers_desired_in_units_get(owners);
+		auto soldiers_desired_in_units = soldiers_desired_in_units_get(owners);
+		auto officer_ratio = officers_desired_in_units / (officers_desired_in_units + soldiers_desired_in_units);
+		auto soldier_ratio = 1.0f - officer_ratio;
+		// We are willing to spend x the wage per officer than per soldier. If it's more than that soldiers start replacing officers
+		auto officer_budget_weight = officer_ratio * officers_budget_weight_mult;
+		auto soldier_budget_weight = soldier_ratio;
+		auto total_budget_weight = officer_budget_weight + soldier_budget_weight;
+		officer_budget_weight = officer_budget_weight / total_budget_weight;
+		soldier_budget_weight = soldier_budget_weight / total_budget_weight;
+
+
 		auto is_occupied = (owners != controllers);
 		auto basic_mil_edu_hire_weight = state.world.province_get_basic_military_education_nation_hire_weight(provinces);
 		auto high_mil_edu_hire_weight = state.world.province_get_high_military_education_nation_hire_weight(provinces);

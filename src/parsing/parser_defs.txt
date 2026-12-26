@@ -578,7 +578,8 @@ unit_definition
 	floating_flag  value      none             discard
 	weighted_value value      none             discard
 	priority       value      none             discard
-	max_strength   value      none             discard
+	max_strength   value      float            member_fn
+	officer_ratio  value      float            member_fn (officer)
 	limit_per_port value      none             discard
 	naval_icon     value      int              member
 	capital        value      bool             member
