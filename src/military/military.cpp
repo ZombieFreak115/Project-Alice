@@ -174,12 +174,6 @@ constexpr inline float land_str_dam_scaler = 600.0f; // 600.0 will match same st
 constexpr inline float naval_org_dam_scaler = 100.0f;// 100.0 will match same org damage as base vic2
 // Naval strength damage is already accurate without any additional scaler
 
-float get_hired_soldiers(const sys::state& state, dcon::province_id prov) {
-	return state.world.province_get_soldier_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::basic_military_education);
-}
-float get_hired_officers(const sys::state& state, dcon::province_id prov) {
-	return state.world.province_get_officer_employment_target(prov) * state.world.province_get_labor_actual_probability_to_buy(prov, economy::labor::high_military_education);
-}
 
 float get_hired_soldiers(const sys::state& state, dcon::nation_id nation) {
 	float total = 0.0f;
@@ -10405,6 +10399,224 @@ void start_mobilization(sys::state& state, dcon::nation_id n) {
 		n, dcon::nation_id{}, dcon::nation_id{},
 		sys::message_base_type::mobilization_start,
 		dcon::province_id{ }
+	});
+}
+template<typename regiment_type>
+adaptive_ve::convert_to_float<regiment_type> get_regiment_total_strength(const sys::state& state, regiment_type regiment) {
+	return state.world.regiment_get_strength(regiment) + state.world.regiment_get_total_pending_reinforcement(regiment);
+}
+template<typename regiment_type>
+adaptive_ve::convert_to_float<regiment_type> get_regiment_total_manpower(const sys::state& state, regiment_type regiment) {
+	auto unit_type = state.world.regiment_get_type(regiment);
+	auto manpower_per_strength = ve::apply([&](dcon::unit_type_id type) {
+		return bool(type) ? state.military_definitions.unit_base_definitions[type].max_manpower_or_strength : 0.f;
+	}, unit_type);
+	return get_regiment_total_strength(state, regiment) * manpower_per_strength;
+}
+template<typename regiment_type>
+adaptive_ve::convert_to_float<regiment_type> get_regiment_required_officers(const sys::state& state, regiment_type regiment) {
+	auto unit_type = state.world.regiment_get_type(regiment);
+	auto current_manpower = get_regiment_total_manpower(state, regiment);
+	auto officer_ratio = ve::apply([&](dcon::unit_type_id type) {
+		return bool(type) ? state.military_definitions.unit_base_definitions[type].officer_ratio : 0.f;
+	}, unit_type);
+	return current_manpower * officer_ratio;
+}
+void cache_nations_required_officers(sys::state& state) {
+	state.world.execute_serial_over_nation([&](auto nations) {
+		state.world.nation_set_required_officers(nations, ve::fp_vector{0.0f});
+	});
+
+	state.world.execute_serial_over_regiment([&](auto regiments) {
+		auto army = state.world.regiment_get_army_from_army_membership(regiments);
+		auto owners = state.world.army_get_controller_from_army_control(army);
+		auto is_rebel = (owners == dcon::nation_id{} );
+		auto types = state.world.regiment_get_type(regiments);
+		auto required_officers = get_regiment_required_officers(state, regiments);
+		ve::apply([&](dcon::nation_id owner, bool rebel, float required) {
+			if (!rebel) {
+				state.world.nation_set_required_officers(owner, state.world.nation_get_required_officers(owner) + required);
+			}
+		}, owners, is_rebel, required_officers);
+	});
+}
+
+void cache_nations_total_manpower(sys::state& state) {
+	state.world.execute_serial_over_nation([&](auto nations) {
+		state.world.nation_set_total_soldier_manpower(nations, ve::fp_vector{0.0f});
+		state.world.nation_set_total_officer_manpower(nations, ve::fp_vector{0.0f});
+	});
+
+	state.world.execute_serial_over_province([&](auto provinces) {
+		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
+		auto is_uncolonized = (owners == dcon::nation_id{} );
+		auto available_soldiers = get_hired_soldiers(state, provinces);
+		auto available_officers = get_hired_officers(state, provinces);
+		ve::apply([&](dcon::nation_id owner, bool uncolonized, float soldiers, float officers) {
+			if (!uncolonized) {
+				state.world.nation_set_total_soldier_manpower(owner, state.world.nation_get_total_soldier_manpower(owner) + soldiers);
+				state.world.nation_set_total_officer_manpower(owner, state.world.nation_get_total_officer_manpower(owner) + officers);
+			}
+		}, owners, is_uncolonized, available_soldiers, available_officers);
+	});
+}
+constexpr float min_manpower_epsilon = 0.4f;
+void update_rebels_regiment_manpower_sources(sys::state& state) {
+	state.world.execute_parallel_over_regiment([&](auto regiments) {
+		auto strengths = get_regiment_total_strength(state, regiments);
+		auto armies = state.world.regiment_get_army_from_army_membership(regiments);
+		auto factions = state.world.army_get_controller_from_army_rebel_control(armies);
+		ve::apply([&](dcon::regiment_id regiment, dcon::rebel_faction_id faction, float cur_strength) {
+			// A rebel regiment should only have a single manpower source in the array which is their home province
+			// It may be cleaned up if there are 0 pops left, so check for it first
+			if (faction) {
+				auto sources = state.world.regiment_get_regiment_manpower_source(regiment);
+				if (sources.begin() == sources.end()) {
+					state.world.regiment_set_soldier_strength(regiment, 0.0f);
+					state.world.regiment_set_officer_strength(regiment, 0.0f);
+					state.world.regiment_set_mobilized_strength(regiment, 0.0f);
+					return;
+				}
+				auto troops_desired = cur_strength;
+				float soldiers = 0.0f;
+				float officers = 0.0f;
+				float mobilized = 0.0f;
+				auto source = *sources.begin();
+				auto prov = source.get_province();
+				auto prov_pops = state.world.province_get_pop_location(prov);
+				for (auto p : prov_pops) {
+					auto pop = p.get_pop();
+					auto pop_fac = pop.get_rebel_faction_from_pop_rebellion_membership();
+					// to simplify things, just take the first valid pops we encounter and add those in that order
+					if (pop_fac == faction) {
+						auto pop_size = state.world.pop_get_size(pop);
+						auto poptype = state.world.pop_get_poptype(pop);
+						auto consumed_troops = std::min(pop_size, troops_desired);
+						troops_desired -= consumed_troops;
+						if (poptype == state.culture_definitions.soldiers) {
+							soldiers += consumed_troops;
+						}
+						else if (poptype == state.culture_definitions.officers) {
+							officers += consumed_troops;
+						}
+						else{
+							mobilized += consumed_troops;
+						}
+						if (troops_desired <= min_manpower_epsilon) {
+							break;
+						}
+					}
+				}
+				state.world.regiment_set_soldier_strength(regiment, soldiers);
+				state.world.regiment_set_officer_strength(regiment, officers);
+				state.world.regiment_set_mobilized_strength(regiment, mobilized);
+			}
+		}, regiments, factions, strengths);
+	});
+
+}
+void update_nations_regiments_manpower_sources(sys::state& state) {
+
+	province::ve_for_each_land_province(state, [&](auto provinces) {
+		state.world.province_set_soldiers_consumed(provinces, ve::fp_vector{0.0f});
+		state.world.province_set_officers_consumed(provinces, ve::fp_vector{0.0f});
+		state.world.province_set_mobilization_consumed(provinces, ve::fp_vector{0.0f});
+	});
+	state.world.execute_serial_over_nation([&](auto nations) {
+		state.world.nation_set_consumed_soldier_manpower(nations, ve::fp_vector{0.0f});
+		state.world.nation_set_consumed_officer_manpower(nations, ve::fp_vector{0.0f});
+	});
+	uint32_t manpower_src_size = state.world.regiment_manpower_source_size();
+	for (uint32_t i = manpower_src_size; i-- > 0; ) {
+		dcon::regiment_manpower_source_id source{ dcon::regiment_manpower_source_id::value_base_t(i) };
+		if (state.world.regiment_manpower_source_is_valid(source) &&
+			state.world.regiment_manpower_source_get_soldiers(source) == 0.0f &&
+			state.world.regiment_manpower_source_get_mobilized(source) == 0.0f &&
+			state.world.regiment_manpower_source_get_officers(source) == 0.0f ) {
+			state.world.delete_regiment_manpower_source(source);
+		}
+	}
+
+	state.world.execute_serial_over_regiment_manpower_source([&](auto sources) {
+		state.world.regiment_manpower_source_set_soldiers(sources, ve::fp_vector{0.0f});
+		state.world.regiment_manpower_source_set_officers(sources, ve::fp_vector{0.0f});
+		state.world.regiment_manpower_source_set_mobilized(sources, ve::fp_vector{0.0f});
+	});
+	state.world.execute_serial_over_regiment([&](auto regiments) {
+		auto strengths = get_regiment_total_strength(state, regiments);
+		auto armies = state.world.regiment_get_army_from_army_membership(regiments);
+		auto owners = state.world.army_get_controller_from_army_control(armies);
+		auto are_rebels = (owners == dcon::nation_id{});
+		auto max_officer_sat = ve::min(state.world.nation_get_total_officer_manpower(owners) / state.world.nation_get_required_officers(owners), 1.0f);
+		auto home_provinces = state.world.regiment_get_home_province(regiments);
+		auto types = state.world.regiment_get_type(regiments);
+		auto remaining_national_officers = ve::max(state.world.nation_get_total_officer_manpower(owners) - state.world.nation_get_consumed_officer_manpower(owners), ve::fp_vector{0.0f});
+		auto remaining_national_soldiers = ve::max(state.world.nation_get_total_soldier_manpower(owners) - state.world.nation_get_consumed_soldier_manpower(owners), ve::fp_vector{0.0f});
+		ve::apply([&](dcon::nation_id owner, dcon::regiment_id regiment, dcon::province_id home, dcon::unit_type_id unit_type, bool is_rebel, float cur_strength, float officer_sat, float remaining_soldiers, float remaining_officers) {
+			if (is_rebel) return;
+			auto manpower_sources = state.world.regiment_get_regiment_manpower_source(regiment);
+			auto officer_ratio = state.military_definitions.unit_base_definitions[unit_type].officer_ratio;
+			auto manpower_per_str = state.military_definitions.unit_base_definitions[unit_type].max_manpower_or_strength;
+			auto officers_desired = cur_strength * officer_ratio * officer_sat;
+			auto soldiers_desired = std::max(cur_strength - officers_desired, 0.0f);
+			float officers_needed = officers_desired;
+			float soldiers_needed = soldiers_desired;
+			// Check if we either dont need any more troops or there are none left nationally
+			if ((officers_needed <= min_manpower_epsilon || remaining_officers <= min_manpower_epsilon) && (soldiers_needed <= min_manpower_epsilon || remaining_soldiers <= min_manpower_epsilon)) {
+				return;
+			}
+			// Walk through all sources and update the values and "consume" (reserve) the manpower so other regiments cannot use them
+			for (auto source : manpower_sources) {
+				auto prov = source.get_province();
+				auto possible_soldiers = get_hired_soldiers(state, prov) - state.world.province_get_soldiers_consumed(prov);
+				auto possible_officers = get_hired_officers(state, prov) - state.world.province_get_officers_consumed(prov);
+				if ((soldiers_needed > min_manpower_epsilon && possible_soldiers > min_manpower_epsilon)
+					|| (officers_needed > min_manpower_epsilon && possible_officers > min_manpower_epsilon)) {
+					auto consumed_soldiers = std::min(possible_soldiers,soldiers_needed);
+					auto consumed_officers = std::min(possible_officers,officers_needed);
+					source.set_soldiers(consumed_soldiers);
+					source.set_officers(consumed_officers);
+					soldiers_needed -= consumed_soldiers;
+					officers_needed -= consumed_officers;
+					state.world.nation_set_consumed_soldier_manpower(owner, state.world.nation_get_consumed_soldier_manpower(owner) + consumed_soldiers);
+					state.world.nation_set_consumed_officer_manpower(owner, state.world.nation_get_consumed_officer_manpower(owner) + consumed_officers);
+					state.world.province_set_soldiers_consumed(prov, state.world.province_get_soldiers_consumed(prov) + consumed_soldiers);
+					state.world.province_set_officers_consumed(prov, state.world.province_get_officers_consumed(prov) + consumed_officers);
+					if (soldiers_needed <= min_manpower_epsilon && officers_needed <= min_manpower_epsilon){
+						break;
+					}
+				}
+			}
+			// If all the needed manpower was not fufilled with the existing cached manpower sources, walk through the nearest provinces and create new ones
+			// This is rather slow, but should not need to happen very often after initialization
+			if (soldiers_needed > min_manpower_epsilon || officers_needed > min_manpower_epsilon) {
+				auto nearest_owned_provs = state.world.province_ownership_get_closest_owned_provinces( state.world.province_get_province_ownership(home));
+				for (auto prov : nearest_owned_provs) {
+					auto possible_soldiers = get_hired_soldiers(state, prov) - state.world.province_get_soldiers_consumed(prov);
+					auto possible_officers = get_hired_officers(state, prov) - state.world.province_get_officers_consumed(prov);
+					if ((soldiers_needed > min_manpower_epsilon && possible_soldiers > min_manpower_epsilon)
+						|| (officers_needed > min_manpower_epsilon && possible_officers > min_manpower_epsilon)) {
+						auto consumed_soldiers = std::min(possible_soldiers,soldiers_needed);
+						auto consumed_officers = std::min(possible_officers,officers_needed);
+						auto source = state.world.force_create_regiment_manpower_source(regiment, prov);
+						state.world.regiment_manpower_source_set_soldiers(source, consumed_soldiers);
+						state.world.regiment_manpower_source_set_officers(source, consumed_officers);
+						soldiers_needed -= consumed_soldiers;
+						officers_needed -= consumed_officers;
+						state.world.nation_set_consumed_soldier_manpower(owner, state.world.nation_get_consumed_soldier_manpower(owner) + consumed_soldiers);
+						state.world.nation_set_consumed_officer_manpower(owner, state.world.nation_get_consumed_officer_manpower(owner) + consumed_officers);
+						state.world.province_set_soldiers_consumed(prov, state.world.province_get_soldiers_consumed(prov) + consumed_soldiers);
+						state.world.province_set_officers_consumed(prov, state.world.province_get_officers_consumed(prov) + consumed_officers);
+						if (soldiers_desired <= min_manpower_epsilon && officers_desired <= min_manpower_epsilon){
+							break;
+						}
+					}
+				}
+			}
+			state.world.regiment_set_soldier_strength(regiment, (soldiers_desired - soldiers_needed) / manpower_per_str);
+			state.world.regiment_set_officer_strength(regiment, (officers_desired - officers_needed) / manpower_per_str);
+
+		},owners, regiments, home_provinces, types, are_rebels, strengths, max_officer_sat, remaining_national_soldiers, remaining_national_officers);
 	});
 }
 void end_mobilization(sys::state& state, dcon::nation_id n) {

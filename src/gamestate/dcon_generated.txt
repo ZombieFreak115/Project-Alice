@@ -2019,6 +2019,18 @@ object {
         tag { save }
     }
     property {
+        name{ soldiers_consumed }
+        type{ float }
+    }
+    property {
+        name{ officers_consumed }
+        type{ float }
+    }
+    property {
+        name{ mobilization_consumed }
+        type{ float }
+    }
+    property {
         name{ max_mobilization_employment }
         type{ float }
         tag { save }
@@ -2163,6 +2175,18 @@ object {
 		tag{ save }
 	}
 	property{
+        name{ soldier_strength }
+        type{ float }
+    }
+    property{
+        name{ officer_strength }
+        type{ float }
+    }
+    property{
+        name{ mobilized_strength }
+        type{ float }
+    }
+	property{
 		name { supply_satisfaction }
 		type{ float }
 	}
@@ -2200,6 +2224,11 @@ object {
 		type{ float }
 		tag{ save }
 	}
+	property{
+        name{ home_province }
+        type{ province_id }
+        tag{ save }
+    }
 }
 
 object {
@@ -2753,6 +2782,42 @@ relationship{
 		index_storage{array}
 	}
 }
+
+relationship{
+	name{ regiment_manpower_source }
+	storage_type{ compactable }
+	tag{ save }
+
+	link{
+		object{regiment}
+		name{regiment}
+		type{many}
+		index_storage{array}
+	}
+	link{
+		object{province}
+		name{province}
+		type{many}
+		index_storage{array}
+	}
+	property{
+        name{ soldiers }
+        type{ float }
+        tag{ save }
+    }
+    property{
+        name{ mobilized }
+        type{ float }
+        tag{ save }
+    }
+    property{
+        name{ officers }
+        type{ float }
+        tag{ save }
+    }
+}
+
+
 
 relationship{
 	name{ navy_control }
@@ -4465,9 +4530,24 @@ object {
 		tag{ save }
 	}
 	property {
-        name{ army_quality_setting }
-        type{ uint8_t }
-        tag{ save }
+        name{ total_soldier_manpower }
+        type{ float }
+    }
+    property {
+        name{ total_officer_manpower }
+        type{ float }
+    }
+    property {
+        name{ consumed_soldier_manpower }
+        type{ float }
+    }
+    property {
+        name{ consumed_officer_manpower }
+        type{ float }
+    }
+    property {
+        name{ required_officers }
+        type{ float }
     }
 	property {
 		name{ subsidy_token_price }
@@ -5816,6 +5896,10 @@ relationship{
 		type{many}
 		index_storage{array}
 	}
+	property{
+        name{ closest_owned_provinces }
+        type{ vector_pool{3000}{province_id} }
+    }
 }
 
 relationship{

@@ -2209,6 +2209,30 @@ void increase_colonial_investment(sys::state& state, dcon::nation_id source, dco
 		}
 	}
 }
+// Should only run once national cached values need an update
+void cache_closest_owned_provinces(sys::state& state) {
+	concurrency::parallel_for(uint32_t(0), state.world.province_ownership_size(), [&](uint32_t i) {
+		dcon::province_ownership_id ownership{ dcon::province_ownership_id::value_base_t(i) };
+		auto prov = state.world.province_ownership_get_province(ownership);
+		auto sorted_provs = state.world.province_ownership_get_closest_owned_provinces(ownership);
+		sorted_provs.clear();
+		auto nation = state.world.province_ownership_get_nation(ownership);
+		auto owned_provs = state.world.nation_get_province_ownership(nation);
+		for (auto p : owned_provs) {
+			sorted_provs.push_back(p.get_province());
+		}
+		std::sort(sorted_provs.begin(), sorted_provs.end(), [&](dcon::province_id a, dcon::province_id b) {
+			auto dist_a = sorting_distance(state, prov, a);
+			auto dist_b = sorting_distance(state, prov, b);
+			if (dist_a == dist_b) {
+				return a.value > b.value;
+			}
+			else {
+				return dist_a > dist_b;
+			}
+		});
+	});
+}
 
 void update_colonization(sys::state& state) {
 	for(auto d : state.world.in_state_definition) {

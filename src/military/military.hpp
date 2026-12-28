@@ -294,8 +294,6 @@ bool can_pop_form_regiment(sys::state& state, dcon::pop_id pop, float divisor);
 
 int32_t total_regiments(sys::state& state, dcon::nation_id n);
 int32_t total_ships(sys::state& state, dcon::nation_id n);
-float get_hired_soldiers(const sys::state& state, dcon::province_id prov);
-float get_hired_officers(const sys::state& state, dcon::province_id prov);
 
 float get_hired_soldiers(const sys::state& state, dcon::nation_id nation);
 float get_hired_officers(const sys::state& state, dcon::nation_id nation);
