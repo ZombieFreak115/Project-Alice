@@ -683,13 +683,11 @@ void update_government_military_hiring_weights(sys::state& state, nation_float_g
 		}, owners, owners_valid, raw_weight);
 	});
 
-	// Lastly, set percentage weights, so that a nations' controlled provinces' weights all add up to 1.0f.
+	// Lastly, set percentage weights, so that a nations' owned provinces' weights all add up to 1.0f.
 	province::ve_for_each_land_province(state, [&](auto provinces) {
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
 		auto owners_valid = (owners != dcon::nation_id{ } && nations::exists(state, owners));
-		ve::fp_vector state_count = ve::apply([&](dcon::nation_id nation) {
-			return float(state.world.nation_get_state_control(nation).end() - state.world.nation_get_state_control(nation).begin());
-		}, owners);
+		auto state_count = ve::to_float(state.world.nation_get_owned_state_count(owners));
 
 		auto total_nation_weights = total_weight_buf_get(owners);
 		auto owner_has_weight = (owners_valid && total_nation_weights > 0.0f);

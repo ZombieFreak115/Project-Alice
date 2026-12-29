@@ -1786,6 +1786,8 @@ alice_labor_basic_education;Skilled
 alice_labor_high_education;Expert
 alice_labor_guild;Guilds
 alice_labor_high_education_and_accepted;Expert(accepted)
+alice_labor_basic_military_education;Military
+alice_labor_basic_military_education;Expert military
 alice_invalid_value;Invalid value
 alice_wages_tab;Wages
 alice_trade_volume_tab;Trade volume

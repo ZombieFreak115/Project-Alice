@@ -3,6 +3,7 @@
 #include "military.hpp"
 #include "economy_constants.hpp"
 #include "adaptive_ve.hpp"
+#include "economy_stats.hpp"
 
 namespace military {
 

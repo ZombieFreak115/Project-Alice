@@ -4770,7 +4770,7 @@ void state::fill_unsaved_data() { // reconstructs derived values that are not di
 	for(uint8_t idx = 0; idx < map::national_groups_count; idx++) {
 		map_state.map_data.national_group_is_clean[idx] = false;
 	}
-	province::restore_unsaved_values(*this);
+	province::restore_unsaved_values(*this); // Important this runs before military::restore_unsaved_values
 	province::update_connected_regions(*this);
 
 
@@ -5202,7 +5202,24 @@ void state::single_game_tick() {
 		//
 		// ALTERNATE PAR DEMO START POINT B
 		//
+		military::cleanup_manpower_buffers(*this);
 
+		concurrency::parallel_invoke(
+			[&]() {
+				military::cache_nations_required_officers(*this);
+			},
+			[&]() {
+				military::cache_nations_total_manpower(*this);
+			}
+		);
+		concurrency::parallel_invoke(
+			[&]() {
+				military::update_rebels_regiment_manpower_sources(*this);
+			},
+			[&]() {
+				military::update_nations_regiments_manpower_sources(*this);
+			}
+		);
 
 		logistics::update_supply_routes_daily(*this);
 

@@ -401,6 +401,12 @@ void start_mobilization(sys::state& state, dcon::nation_id n);
 void end_mobilization(sys::state& state, dcon::nation_id n);
 void advance_mobilizations(sys::state& state);
 
+void cleanup_manpower_buffers(sys::state& state);
+void cache_nations_required_officers(sys::state& state);
+void cache_nations_total_manpower(sys::state& state);
+void update_rebels_regiment_manpower_sources(sys::state& state);
+void update_nations_regiments_manpower_sources(sys::state& state);
+
 int32_t transport_capacity(sys::state& state, dcon::navy_id n);
 int32_t free_transport_capacity(sys::state& state, dcon::navy_id n);
 

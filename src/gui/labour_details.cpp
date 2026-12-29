@@ -32,6 +32,10 @@ std::string_view labour_type_to_employment_name_text_key(int32_t labor_type) {
 		return "alice_labor_guild";
 	case economy::labor::high_education_and_accepted:
 		return "alice_labor_high_education_and_accepted";
+	case economy::labor::basic_military_education:
+		return "alice_labor_basic_military_education";
+	case economy::labor::high_military_education:
+		return "alice_labor_high_military_education";
 	default:
 		return "alice_invalid_value";
 	}

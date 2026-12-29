@@ -598,6 +598,24 @@ void restore_unsaved_values(sys::state& state) {
 	update_all_recruitable_regiments(state);
 	regenerate_total_regiment_counts(state);
 	update_naval_supply_points(state);
+	cleanup_manpower_buffers(state);
+
+	concurrency::parallel_invoke(
+		[&]() {
+			cache_nations_required_officers(state);
+		},
+		[&]() {
+			cache_nations_total_manpower(state);
+		}
+	);
+	concurrency::parallel_invoke(
+		[&]() {
+			update_rebels_regiment_manpower_sources(state);
+		},
+		[&]() {
+			update_nations_regiments_manpower_sources(state);
+		}
+	);
 }
 
 template<bool VALIDATE>
@@ -10422,10 +10440,60 @@ adaptive_ve::convert_to_float<regiment_type> get_regiment_required_officers(cons
 	}, unit_type);
 	return current_manpower * officer_ratio;
 }
+void cleanup_manpower_buffers(sys::state& state) {
+	uint32_t manpower_src_size = state.world.regiment_manpower_source_size();
+	for (uint32_t i = manpower_src_size; i-- > 0; ) {
+		dcon::regiment_manpower_source_id source{ dcon::regiment_manpower_source_id::value_base_t(i) };
+		if (state.world.regiment_manpower_source_is_valid(source) &&
+			state.world.regiment_manpower_source_get_soldiers(source) == 0.0f &&
+			state.world.regiment_manpower_source_get_mobilized(source) == 0.0f &&
+			state.world.regiment_manpower_source_get_officers(source) == 0.0f ) {
+
+			state.world.delete_regiment_manpower_source(source);
+		}
+	}
+	concurrency::parallel_invoke(
+		[&]() {
+			state.world.execute_serial_over_nation([&](auto nations) {
+				state.world.nation_set_required_officers(nations, ve::fp_vector{0.0f});
+			});
+		},
+		[&]() {
+			state.world.execute_serial_over_nation([&](auto nations) {
+				state.world.nation_set_total_soldier_manpower(nations, ve::fp_vector{0.0f});
+				state.world.nation_set_total_officer_manpower(nations, ve::fp_vector{0.0f});
+			});
+		},
+		[&](){
+			province::ve_for_each_land_province(state, [&](auto provinces) {
+				state.world.province_set_soldiers_consumed(provinces, ve::fp_vector{0.0f});
+				state.world.province_set_officers_consumed(provinces, ve::fp_vector{0.0f});
+				state.world.province_set_mobilization_consumed(provinces, ve::fp_vector{0.0f});
+			});
+		},
+		[&](){
+			state.world.execute_serial_over_nation([&](auto nations) {
+				state.world.nation_set_consumed_soldier_manpower(nations, ve::fp_vector{0.0f});
+				state.world.nation_set_consumed_officer_manpower(nations, ve::fp_vector{0.0f});
+			});
+		},
+		[&](){
+			state.world.execute_serial_over_regiment_manpower_source([&](auto sources) {
+				state.world.regiment_manpower_source_set_soldiers(sources, ve::fp_vector{0.0f});
+				state.world.regiment_manpower_source_set_officers(sources, ve::fp_vector{0.0f});
+				state.world.regiment_manpower_source_set_mobilized(sources, ve::fp_vector{0.0f});
+			});
+		},
+		[&](){
+			state.world.execute_serial_over_regiment([&](auto regiments) {
+				state.world.regiment_set_soldier_strength(regiments, ve::fp_vector{0.0f});
+				state.world.regiment_set_officer_strength(regiments, ve::fp_vector{0.0f});
+				state.world.regiment_set_mobilized_strength(regiments, ve::fp_vector{0.0f});
+			});
+		}
+	);
+}
 void cache_nations_required_officers(sys::state& state) {
-	state.world.execute_serial_over_nation([&](auto nations) {
-		state.world.nation_set_required_officers(nations, ve::fp_vector{0.0f});
-	});
 
 	state.world.execute_serial_over_regiment([&](auto regiments) {
 		auto army = state.world.regiment_get_army_from_army_membership(regiments);
@@ -10442,10 +10510,6 @@ void cache_nations_required_officers(sys::state& state) {
 }
 
 void cache_nations_total_manpower(sys::state& state) {
-	state.world.execute_serial_over_nation([&](auto nations) {
-		state.world.nation_set_total_soldier_manpower(nations, ve::fp_vector{0.0f});
-		state.world.nation_set_total_officer_manpower(nations, ve::fp_vector{0.0f});
-	});
 
 	state.world.execute_serial_over_province([&](auto provinces) {
 		auto owners = state.world.province_get_nation_from_province_ownership(provinces);
@@ -10472,9 +10536,6 @@ void update_rebels_regiment_manpower_sources(sys::state& state) {
 			if (faction) {
 				auto sources = state.world.regiment_get_regiment_manpower_source(regiment);
 				if (sources.begin() == sources.end()) {
-					state.world.regiment_set_soldier_strength(regiment, 0.0f);
-					state.world.regiment_set_officer_strength(regiment, 0.0f);
-					state.world.regiment_set_mobilized_strength(regiment, 0.0f);
 					return;
 				}
 				auto troops_desired = cur_strength;
@@ -10517,31 +10578,6 @@ void update_rebels_regiment_manpower_sources(sys::state& state) {
 }
 void update_nations_regiments_manpower_sources(sys::state& state) {
 
-	province::ve_for_each_land_province(state, [&](auto provinces) {
-		state.world.province_set_soldiers_consumed(provinces, ve::fp_vector{0.0f});
-		state.world.province_set_officers_consumed(provinces, ve::fp_vector{0.0f});
-		state.world.province_set_mobilization_consumed(provinces, ve::fp_vector{0.0f});
-	});
-	state.world.execute_serial_over_nation([&](auto nations) {
-		state.world.nation_set_consumed_soldier_manpower(nations, ve::fp_vector{0.0f});
-		state.world.nation_set_consumed_officer_manpower(nations, ve::fp_vector{0.0f});
-	});
-	uint32_t manpower_src_size = state.world.regiment_manpower_source_size();
-	for (uint32_t i = manpower_src_size; i-- > 0; ) {
-		dcon::regiment_manpower_source_id source{ dcon::regiment_manpower_source_id::value_base_t(i) };
-		if (state.world.regiment_manpower_source_is_valid(source) &&
-			state.world.regiment_manpower_source_get_soldiers(source) == 0.0f &&
-			state.world.regiment_manpower_source_get_mobilized(source) == 0.0f &&
-			state.world.regiment_manpower_source_get_officers(source) == 0.0f ) {
-			state.world.delete_regiment_manpower_source(source);
-		}
-	}
-
-	state.world.execute_serial_over_regiment_manpower_source([&](auto sources) {
-		state.world.regiment_manpower_source_set_soldiers(sources, ve::fp_vector{0.0f});
-		state.world.regiment_manpower_source_set_officers(sources, ve::fp_vector{0.0f});
-		state.world.regiment_manpower_source_set_mobilized(sources, ve::fp_vector{0.0f});
-	});
 	state.world.execute_serial_over_regiment([&](auto regiments) {
 		auto strengths = get_regiment_total_strength(state, regiments);
 		auto armies = state.world.regiment_get_army_from_army_membership(regiments);
