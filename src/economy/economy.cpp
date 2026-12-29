@@ -1112,14 +1112,15 @@ void populate_military_employment(sys::state& state) {
 		auto owners_valid = owners != dcon::nation_id{};
 		auto officers_desired_in_units = officers_desired_in_units_get(owners);
 		auto soldiers_desired_in_units = soldiers_desired_in_units_get(owners);
-		auto officer_ratio = officers_desired_in_units / (officers_desired_in_units + soldiers_desired_in_units);
+	    auto total_desired_in_units = officers_desired_in_units + soldiers_desired_in_units;
+		auto officer_ratio = ve::select(total_desired_in_units != 0.0f, officers_desired_in_units / total_desired_in_units, 0.0f);
 		auto soldier_ratio = 1.0f - officer_ratio;
 		// We are willing to spend x the wage per officer than per soldier. If it's more than that soldiers start replacing officers
 		auto officer_budget_weight = officer_ratio * officers_budget_weight_mult;
 		auto soldier_budget_weight = soldier_ratio;
 		auto total_budget_weight = officer_budget_weight + soldier_budget_weight;
-		officer_budget_weight = officer_budget_weight / total_budget_weight;
-		soldier_budget_weight = soldier_budget_weight / total_budget_weight;
+		officer_budget_weight = ve::select(total_budget_weight != 0.0f, officer_budget_weight / total_budget_weight, 0.0f);
+		soldier_budget_weight = ve::select(total_budget_weight != 0.0f, soldier_budget_weight / total_budget_weight, 0.0f);
 
 
 		auto is_occupied = (owners != controllers);
