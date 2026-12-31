@@ -7020,6 +7020,40 @@ void apply_monthly_attrition(sys::state& state) {
 		}
 	});
 }
+void apply_regiment_damage_to_pops(sys::state& state, dcon::regiment_id regiment, float damage) {
+	auto army = state.world.regiment_get_army_from_army_membership(regiment);
+	auto type = state.world.regiment_get_type(regiment);
+	float manpower_per_strength = state.military_definitions.unit_base_definitions[type].max_manpower_or_strength;
+	auto controller = state.world.army_get_controller_from_army_control(army);
+	float mobilized_manpower = state.world.regiment_get_mobilized_strength(regiment) * manpower_per_strength;
+	float soldier_manpower = state.world.regiment_get_soldier_strength(regiment) * manpower_per_strength;
+	float officer_manpower = state.world.regiment_get_officer_strength(regiment) * manpower_per_strength;
+	float total_actual_manpower = mobilized_manpower + soldier_manpower + officer_manpower;
+	if (total_actual_manpower <= 0.0f) {
+		return;
+	}
+	float mobilized_dmg_ratio = mobilized_manpower / total_actual_manpower;
+	float soldier_dmg_ratio = soldier_manpower / total_actual_manpower;
+	float officer_dmg_ratio = officer_manpower / total_actual_manpower;
+	float pending_mobilized_damage = mobilized_manpower * mobilized_dmg_ratio;
+	float pending_soldier_damage = soldier_manpower * soldier_dmg_ratio;
+	float pending_officer_damage = soldier_manpower * officer_dmg_ratio;
+	auto manpower_source = state.world.regiment_get_regiment_manpower_source(regiment);
+	for (auto source : manpower_source) {
+		auto prov = source.get_province();
+		auto prov_pops = state.world.province_get_pop_location(prov);
+		for (auto p : prov_pops) {
+			auto pop = p.get_pop();
+			auto pop_size = pop.get_size();
+			auto poptype = pop.get_poptype();
+			if (poptype == state.culture_definitions.soldiers) {
+				float to_reduce = std::min( pending_soldier_damage, pop_size);
+				pending_soldier_damage -= to_reduce;
+				pop.set_size(pop_size - to_reduce);
+			}
+		}
+	}
+}
 
 void apply_regiment_damage(sys::state& state) {
 	for(uint32_t i = state.world.regiment_size(); i-- > 0;) {
@@ -7027,7 +7061,6 @@ void apply_regiment_damage(sys::state& state) {
 		if(state.world.regiment_is_valid(s)) {
 			auto& pending_combat_damage = state.world.regiment_get_pending_combat_damage(s);
 			auto& pending_attrition_damage = state.world.regiment_get_pending_attrition_damage(s);
-			auto& current_strength = state.world.regiment_get_strength(s);
 			auto backing_pop = state.world.regiment_get_pop_from_regiment_source(s);
 			auto in_nation = state.world.army_get_controller_from_army_control(state.world.regiment_get_army_from_army_membership(s));
 
