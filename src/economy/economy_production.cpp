@@ -427,13 +427,13 @@ float consume_labor(
 	assert(std::isfinite(target_workers_high_education)&& target_workers_high_education >= 0.f);
 
 	// register demand for labor
-	auto& no_edu_demand = state.world.province_get_labor_demand(labor_market, labor::no_education);
+	auto no_edu_demand = state.world.province_get_labor_demand(labor_market, labor::no_education);
 	state.world.province_set_labor_demand(labor_market, labor::no_education, no_edu_demand + target_workers_no_education);
 
-	auto& basic_edu_demand = state.world.province_get_labor_demand(labor_market, labor::basic_education);
+	auto basic_edu_demand = state.world.province_get_labor_demand(labor_market, labor::basic_education);
 	state.world.province_set_labor_demand(labor_market, labor::basic_education, basic_edu_demand + target_workers_basic_education);
 
-	auto& high_edu_demand = state.world.province_get_labor_demand(labor_market, labor::high_education);
+	auto high_edu_demand = state.world.province_get_labor_demand(labor_market, labor::high_education);
 	state.world.province_set_labor_demand(labor_market, labor::high_education, high_edu_demand + target_workers_high_education);
 
 	assert(std::isfinite(state.world.province_get_labor_demand(labor_market, labor::no_education)));
@@ -3048,10 +3048,8 @@ detailed_explanation explain_everything(sys::state const& state, dcon::factory_i
 
 
 	auto& primary_inputs = fac_type.get_inputs();
-	auto& construction_costs = state.world.factory_type_get_construction_costs(fac_type);
 
 	inputs_data primary_inputs_data = get_inputs_data<economy::commodity_set>(state, m, primary_inputs);
-	inputs_data construction_costs_data = get_inputs_data<economy::commodity_set>(state, m, construction_costs);
 
 	result.base_type = fac.get_building_type();
 	result.input_multipliers = explain_input_multiplier(state, f);
@@ -3131,7 +3129,6 @@ detailed_explanation explain_everything(sys::state const& state, dcon::factory_i
 		result.output_amount_per_production_unit
 		* result.production_units;
 
-	auto current_size = state.world.factory_get_size(f);
 	auto base_size = (float)state.world.factory_type_get_base_workforce(fac_type);
 
 	result.income_from_sales =
@@ -3152,10 +3149,6 @@ detailed_explanation explain_everything(sys::state const& state, dcon::factory_i
 		- result.spending_from_primary_inputs
 		- result.spending_from_wages;
 
-	auto total_employment =
-		result.employment_target.unqualified
-		+ result.employment_target.primary
-		+ result.employment_target.secondary;
 
 	employment_data<2, float> basic_employment{
 		{ result.employment_target.unqualified, result.employment_target.primary },

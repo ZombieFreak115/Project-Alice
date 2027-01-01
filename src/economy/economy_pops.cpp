@@ -1565,6 +1565,10 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 		state.world.province_get_labor_price(pid, labor::high_education_and_accepted)
 		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_education_and_accepted); // clerks, clergy and bureaucrats of accepted culture
 
+	float conscript_wage =
+		state.world.province_get_labor_price(pid, labor::conscripted)
+		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::conscripted); // mobilized conscripts
+
 	float basic_military_education_wage =
 		state.world.province_get_labor_price(pid, labor::basic_military_education)
 		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::basic_military_education); // soldiers
@@ -1574,12 +1578,19 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 		* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_military_education); // officers
 
 	if(state.world.pop_type_get_is_paid_rgo_worker(ptid)) {
-		return { {labor::no_education, 1.f, size * no_education_wage } };
+		auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::rgo_worker_no_education);
+		auto conscript = state.world.province_get_pop_labor_distribution(pid, pop_labor::rgo_worker_conscripted);
+		return {
+			{labor::no_education, no_education, no_education * size * no_education_wage },
+            {labor::conscripted, conscript, conscript * size * conscript_wage }
+		};
 	} else if(state.culture_definitions.primary_factory_worker == ptid) {
 		auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_no_education);
 		auto basic_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_basic_education);
+		auto conscript = state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_conscripted);
 		return {
 			{labor::no_education, no_education, no_education * size * no_education_wage },
+			{labor::conscripted, conscript, conscript * size * conscript_wage },
 			{labor::basic_education, basic_education, basic_education * size * basic_education_wage }
 		};
 	} else if(state.culture_definitions.secondary_factory_worker == ptid || state.culture_definitions.bureaucrat == ptid || state.culture_definitions.clergy == ptid) {
@@ -1587,9 +1598,11 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 			auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_no_education);
 			auto basic_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_basic_education);
 			auto high_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_high_education);
+			auto conscript = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_conscripted);
 			auto high_education_accepted = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_high_education_accepted);
 			return {
 				{labor::no_education, no_education, no_education * size * no_education_wage },
+				{labor::conscripted, conscript, conscript * size * conscript_wage },
 				{labor::basic_education, basic_education, basic_education * size * basic_education_wage },
 				{labor::high_education, high_education, high_education * size * high_education_wage },
 				{labor::high_education_and_accepted, high_education_accepted, high_education_accepted * size * high_education_and_accepted_wage }
@@ -1597,10 +1610,12 @@ std::vector<labor_ratio_wage> estimate_wage(sys::state const& state, dcon::provi
 		}
 		else {
 			auto no_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_no_education);
+			auto conscript = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_conscripted);
 			auto basic_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_basic_education);
 			auto high_education = state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_high_education);
 			return {
 				{labor::no_education, no_education, no_education * size * no_education_wage },
+				{labor::conscripted, conscript, conscript * size * conscript_wage },
 				{labor::basic_education, basic_education, basic_education * size * basic_education_wage },
 				{labor::high_education, high_education, high_education * size * high_education_wage },
 			};
@@ -1733,9 +1748,17 @@ void update_income_wages(sys::state& state){
 			state.world.province_get_labor_price(pid, labor::high_military_education)
 			* state.world.province_get_labor_actual_probability_to_sell(pid, labor::high_military_education); // officers
 
+
+		auto conscript_wage = state.world.province_get_labor_price(pid, labor::conscripted)
+			* state.world.province_get_labor_actual_probability_to_sell(pid, labor::conscripted); // conscripts
+
+
 		auto rgo_workers_wage =
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::rgo_worker_no_education)
-			* no_education_wage;
+			* no_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::rgo_worker_conscripted)
+			* conscript_wage;
 		set_rgo_workers_wage_buffer(pid, rgo_workers_wage);
 
 		auto primary_workers_wage =
@@ -1743,7 +1766,10 @@ void update_income_wages(sys::state& state){
 			* no_education_wage
 			+
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_basic_education)
-			* basic_education_wage;
+			* basic_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::primary_conscripted)
+			* conscript_wage;
 
 		set_primary_workers_wage_buffer(pid, primary_workers_wage);
 
@@ -1755,7 +1781,10 @@ void update_income_wages(sys::state& state){
 			* basic_education_wage
 			+
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_high_education)
-			* high_education_wage;
+			* high_education_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_not_accepted_conscripted)
+			* conscript_wage;
 
 		set_high_not_accepted_workers_wage_buffer(pid, high_not_accepted_workers_wage);
 
@@ -1770,7 +1799,10 @@ void update_income_wages(sys::state& state){
 			* high_education_wage
 			+
 			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_high_education_accepted)
-			* high_education_and_accepted_wage;
+			* high_education_and_accepted_wage
+			+
+			state.world.province_get_pop_labor_distribution(pid, pop_labor::high_education_accepted_conscripted)
+			* conscript_wage;
 
 		set_high_accepted_workers_wage_buffer(pid, high_accepted_workers_wage);
 

@@ -16,6 +16,12 @@ std::string_view labour_type_to_employment_type_text_key(int32_t type) {
 		return "employment_type_basic_education";
 	} else if(type == economy::labor::no_education) {
 		return "employment_type_no_education";
+	} else if(type == economy::labor::basic_military_education) {
+		return "employment_type_basic_military_education";
+	} else if(type == economy::labor::high_military_education) {
+		return "employment_type_high_military_education";
+	} else if(type == economy::labor::conscripted) {
+		return "employment_type_conscript";
 	}
 	return "alice_invalid_value";
 }
@@ -36,6 +42,8 @@ std::string_view labour_type_to_employment_name_text_key(int32_t labor_type) {
 		return "alice_labor_basic_military_education";
 	case economy::labor::high_military_education:
 		return "alice_labor_high_military_education";
+	case economy::labor::conscripted:
+		return "alice_labor_conscript";
 	default:
 		return "alice_invalid_value";
 	}

@@ -2045,6 +2045,16 @@ object {
         type{ float }
         tag { save }
     }
+    property {
+        name{ poor_mobilization_progress }
+        type{ float }
+        tag { save }
+    }
+    property {
+        name{ middle_mobilization_progress }
+        type{ float }
+        tag { save }
+    }
 	property {
         name{ float_buffer_1 }
         type{ float }
@@ -4934,6 +4944,16 @@ object {
 		type{ bitfield }
 		tag{ save }
 	}
+	property {
+        name{ mobilization_target }
+        type{ float }
+        tag{ save }
+    }
+    property {
+        name{ is_mobilizing_middle }
+        type{ bitfield }
+        tag{ save }
+    }
 	property {
 		name{ is_at_war_with }
 		type{ array{nation_id}{bitfield} }

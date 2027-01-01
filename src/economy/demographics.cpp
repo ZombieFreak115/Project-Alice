@@ -3241,6 +3241,10 @@ int32_t signature_labor_type(sys::state& state, dcon::nation_id n, dcon::pop_typ
 		} else {
 			labor_type = economy::labor::high_education;
 		}
+	} else if(pt == state.culture_definitions.soldiers) {
+		labor_type = economy::labor::basic_military_education;
+	} else if(pt == state.culture_definitions.officers) {
+		labor_type = economy::labor::high_military_education;
 	}
 
 	return labor_type;

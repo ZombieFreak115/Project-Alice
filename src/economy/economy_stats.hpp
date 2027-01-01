@@ -17,7 +17,8 @@ inline constexpr int32_t guild_education = 3; // artisans
 inline constexpr int32_t high_education_and_accepted = 4; // clerks, clergy and bureaucrats of accepted culture
 inline constexpr int32_t basic_military_education = 5; // soldiers
 inline constexpr int32_t high_military_education = 6; // officers
-inline constexpr int32_t total = 7;
+inline constexpr int32_t conscripted = 7; // conscripts in mobilization
+inline constexpr int32_t total = 8;
 }
 
 namespace labor_constants {
@@ -48,7 +49,13 @@ inline constexpr int32_t soldier_basic_military_education = 13;
 
 inline constexpr int32_t officer_high_military_education = 14;
 
-inline constexpr int32_t total = 15;
+// These pop labor types may be mobilized
+inline constexpr int32_t rgo_worker_conscripted = 15;
+inline constexpr int32_t primary_conscripted = 16;
+inline constexpr int32_t high_education_accepted_conscripted = 17;
+inline constexpr int32_t high_education_not_accepted_conscripted = 18;
+
+inline constexpr int32_t total = 19;
 }
 
 enum class economy_reason {
